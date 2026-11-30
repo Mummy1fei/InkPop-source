@@ -10,15 +10,18 @@
 use crate::theme::palette::ScrollAreaPaletteExt;
 use std::collections::BTreeSet;
 
+use crate::brush_library_actions::Action;
 use egui::{Color32, RichText, Sense, Stroke, pos2, vec2};
 use photocraft_engine::BrushSettings;
 use photocraft_engine::paint::{BrushPreset, MAX_BRUSH_SIZE};
+use photocraft_engine::prefs::BrushPickerDisplay;
 use serde_json::json;
 
-use crate::brush_panel::{full_uv, grouped_presets, is_current, run_or_status};
+use crate::brush_panel::{UNGROUPED, full_uv, is_current, run_or_status};
 use crate::theme::{self, Tokens};
 use crate::{PhotocraftApp, brush_preview, icons, widgets};
 
+pub(crate) mod menus;
 mod native;
 pub(crate) use native::{close, inspect, maintain, native_viewport, open_at, resize_native, show as show_native};
 
@@ -34,8 +37,8 @@ pub enum Pick {
     Preset(String),
     /// Open the Brush Settings panel (Window › Brush Settings, F5).
     OpenSettings,
-    /// Save the current brush as a new preset.
-    NewPreset,
+    /// Defer a library operation to the owning application window.
+    Manage(Action),
 }
 
 /// Picker view state kept in egui memory. The folder state lives in preferences.
@@ -55,16 +58,35 @@ fn view_id() -> egui::Id {
     egui::Id::new("brush-picker-view")
 }
 
+fn open_menu_key(ctx: &egui::Context) -> egui::Id {
+    egui::Id::new(("brush-picker-child-menu", ctx.viewport_id()))
+}
+
+fn remember_menu(response: &egui::Response) {
+    let id = egui::Popup::default_response_id(response);
+    let key = open_menu_key(&response.ctx);
+    response.ctx.data_mut(|data| data.insert_temp(key, id));
+}
+
+fn clear_menu(ctx: &egui::Context) {
+    let key = open_menu_key(ctx);
+    let menu = ctx.data_mut(|data| {
+        let menu = data.get_temp::<egui::Id>(key);
+        data.remove::<egui::Id>(key);
+        menu
+    });
+    if let Some(id) = menu {
+        egui::Popup::close_id(ctx, id);
+    }
+}
+
 /// Run what the picker asked for.
 pub fn apply(app: &mut PhotocraftApp, ctx: &egui::Context, pick: Option<Pick>) {
     match pick {
         None => {}
         Some(Pick::Preset(name)) => run_or_status(app, "tools.setBrush", json!({ "preset": name, "summary": true })),
         Some(Pick::OpenSettings) => open_settings(app, ctx),
-        Some(Pick::NewPreset) => {
-            let brush = app.session.tools.brush.clone();
-            crate::brush_panel::open_new_preset(app, &brush);
-        }
+        Some(Pick::Manage(action)) => crate::brush_library_actions::apply(app, ctx, action),
     }
 }
 
@@ -104,32 +126,75 @@ pub(crate) fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, b: &mut BrushSett
 }
 
 pub(crate) fn body_sized(app: &mut PhotocraftApp, ui: &mut egui::Ui, b: &mut BrushSettings, width: f32, list_height: f32) -> Option<Pick> {
-    let saved = &app.session.prefs().tools.brush_picker_collapsed_groups;
-    let mut collapsed = saved.clone();
-    let pick = draw_body(ui, b, &app.session.tools.presets, &mut collapsed, width, list_height);
-    if collapsed != *saved {
-        app.session.prefs.edit(|prefs| prefs.tools.brush_picker_collapsed_groups = collapsed);
+    let saved = &app.session.prefs().tools;
+    let mut collapsed = saved.brush_picker_collapsed_groups.clone();
+    let mut display = saved.brush_picker_display.clone();
+    let empty = crate::brush_library_actions::empty_groups(app);
+    let library = Library { presets: &app.session.tools.presets, recent: &saved.brush_picker_recent, empty: &empty };
+    let pick = draw_body(ui, b, &library, &mut collapsed, &mut display, width, list_height);
+    if collapsed != saved.brush_picker_collapsed_groups || display != saved.brush_picker_display {
+        app.session.prefs.edit(|prefs| {
+            prefs.tools.brush_picker_collapsed_groups = collapsed;
+            prefs.tools.brush_picker_display = display;
+        });
         // In a detached picker, the root's preference writer still needs a frame.
         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
     }
     pick
 }
 
+struct Library<'a> {
+    presets: &'a [BrushPreset],
+    recent: &'a [String],
+    empty: &'a [String],
+}
+
+impl<'a> Library<'a> {
+    /// An imported folder can itself be called "My Brushes". Keep its command target
+    /// separate from unfiled presets, which normally share that display label.
+    fn groups(&self) -> Vec<(&'a str, Vec<&'a BrushPreset>)> {
+        let mut slots = std::collections::HashMap::new();
+        let mut groups: Vec<(&str, Vec<&BrushPreset>)> = Vec::new();
+        for preset in self.presets {
+            let key = preset.group.as_str();
+            let index = *slots.entry(key).or_insert_with(|| {
+                groups.push((key, Vec::new()));
+                groups.len() - 1
+            });
+            groups[index].1.push(preset);
+        }
+        groups.extend(self.empty.iter().map(|name| (name.as_str(), Vec::new())));
+        groups
+    }
+}
+
 fn draw_body(
     ui: &mut egui::Ui,
     b: &mut BrushSettings,
-    presets: &[BrushPreset],
+    library: &Library<'_>,
     collapsed: &mut BTreeSet<String>,
+    display: &mut BrushPickerDisplay,
     width: f32,
     list_height: f32,
 ) -> Option<Pick> {
     let t = Tokens::get(ui.ctx());
     let mut pick = None;
+    let presets = library.presets;
     ui.set_width(width.max(240.0));
     // Size: value field plus a logarithmic slider (small sizes get most of the travel).
     ui.horizontal(|ui| {
         ui.label(RichText::new(tl!("Size")).color(t.text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let gear = named(icons::button(ui, "settings", 24.0, false, tl!("Brush picker options")), tl!("Brush picker options"));
+            egui::Popup::menu(&gear).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                remember_menu(&gear);
+                let selected = library
+                    .recent
+                    .first()
+                    .and_then(|n| presets.iter().find(|p| &p.name == n && is_current(&p.brush, b)))
+                    .or_else(|| presets.iter().find(|p| is_current(&p.brush, b)));
+                widgets::menu_scroll(ui, |ui| menus::settings(ui, display, selected, &mut pick));
+            });
             let mut size = b.size;
             if widgets::value_field(ui, &mut size, 1.0..=MAX_BRUSH_SIZE, "px", 72.0).changed() {
                 b.size = size.round().clamp(1.0, MAX_BRUSH_SIZE);
@@ -149,14 +214,16 @@ fn draw_body(
     ui.add_space(6.0);
     let mut view = ui.data(|d| d.get_temp::<View>(view_id())).unwrap_or_default();
     ui.horizontal(|ui| {
-        icons::paint(ui, egui::Rect::from_min_size(ui.cursor().min + vec2(0.0, 3.0), vec2(16.0, 16.0)), "search", 14.0, t.text_faint);
-        ui.add_space(20.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut view.filter)
-                .hint_text(tl!("Search Brushes"))
-                .desired_width((width - 146.0).max(80.0))
-                .id_salt("brush-picker-search"),
-        );
+        if display.search {
+            icons::paint(ui, egui::Rect::from_min_size(ui.cursor().min + vec2(0.0, 3.0), vec2(16.0, 16.0)), "search", 14.0, t.text_faint);
+            ui.add_space(20.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut view.filter)
+                    .hint_text(tl!("Search Brushes"))
+                    .desired_width((width - 156.0).max(42.0))
+                    .id_salt("brush-picker-search"),
+            );
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if named(icons::button(ui, "grid-2x2", 24.0, !view.list, "Grid view"), "Grid view").clicked() {
                 view.list = false;
@@ -165,7 +232,7 @@ fn draw_body(
                 view.list = true;
             }
             if named(icons::button(ui, "square-plus", 24.0, false, "Create new brush preset from the current settings"), "New Brush Preset").clicked() {
-                pick = Some(Pick::NewPreset);
+                pick = Some(Pick::Manage(Action::NewPreset(None)));
             }
             if named(icons::button(ui, "sliders-horizontal", 24.0, false, "Brush Settings…  (F5): every option of this brush"), "Brush Settings…").clicked()
             {
@@ -174,48 +241,80 @@ fn draw_body(
         });
     });
     ui.add_space(4.0);
-    let filter = view.filter.trim().to_lowercase();
-    egui::ScrollArea::vertical().id_salt("brush-picker-presets").max_height(list_height.max(60.0)).auto_shrink([false, false]).show_palette(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        for (label, items) in grouped_presets(presets) {
-            let items: Vec<&BrushPreset> =
-                items.into_iter().filter_map(|i| presets.get(i)).filter(|p| filter.is_empty() || p.name.to_lowercase().contains(&filter)).collect();
-            if items.is_empty() {
-                continue;
+    let filter = if display.search { view.filter.trim().to_lowercase() } else { String::new() };
+    let recent_height = if display.recent && !library.recent.is_empty() {
+        let used = ui.cursor().top();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let capacity = (width / 30.0).floor().max(1.0) as usize;
+            for preset in library.recent.iter().filter_map(|n| presets.iter().find(|p| &p.name == n)).take(capacity) {
+                let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                let label = format!("{} · {}", tl!("Recent Brushes"), preset.name);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+                ui.painter().rect_filled(rect, t.radius_sm, if resp.hovered() { t.hover } else { t.field });
+                paint_tip(ui, ui.painter(), preset, rect.shrink(3.0), t.text);
+                preset_interactions(resp.on_hover_text(&preset.name), preset, &mut pick);
             }
-            let mut open = !filter.is_empty() || !collapsed.contains(&label);
-            if group_header(ui, &label, open, items.len()) && filter.is_empty() {
-                open = !open;
-                if open {
-                    collapsed.remove(&label);
-                } else {
-                    collapsed.insert(label);
+        });
+        ui.cursor().top() - used
+    } else {
+        0.0
+    };
+    egui::ScrollArea::vertical().id_salt("brush-picker-presets").max_height((list_height - recent_height).max(60.0)).auto_shrink([false, false]).show_palette(
+        ui,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let groups = library.groups();
+            let named_my_brushes = groups.iter().any(|(key, _)| *key == UNGROUPED);
+            for (key, members) in groups {
+                let empty_group = members.is_empty();
+                let items: Vec<_> = members.into_iter().filter(|p| filter.is_empty() || p.name.to_lowercase().contains(&filter)).collect();
+                if items.is_empty() && !(empty_group && filter.is_empty()) {
+                    continue;
                 }
-            }
-            if !open {
-                continue;
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-                let width = stroke_card_width(ui.available_width());
-                for p in items {
-                    if cell(ui, p, is_current(&p.brush, b), view.list, width) {
-                        pick = Some(Pick::Preset(p.name.clone()));
+                let (label, collapse_key) = match (key.is_empty(), named_my_brushes) {
+                    (true, true) => (tl!("Ungrouped"), ""),
+                    (true, false) => (tl!(UNGROUPED), UNGROUPED),
+                    (false, _) => (key, key),
+                };
+                let mut open = !filter.is_empty() || !collapsed.contains(collapse_key);
+                let header = group_header(ui, label, open, items.len());
+                header.context_menu(|ui| {
+                    remember_menu(&header);
+                    widgets::menu_scroll(ui, |ui| menus::group(ui, key, !empty_group, &mut pick));
+                });
+                if header.clicked() && filter.is_empty() {
+                    open = !open;
+                    if open {
+                        collapsed.remove(collapse_key);
+                    } else {
+                        collapsed.insert(collapse_key.to_owned());
                     }
                 }
-            });
-            ui.add_space(3.0);
-        }
-        if presets.is_empty() {
-            ui.label(RichText::new(tl!("No brush presets")).color(t.text_faint));
-        }
-    });
+                if !open {
+                    continue;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+                    let width = stroke_card_width(ui.available_width());
+                    for p in items {
+                        let resp = cell(ui, p, is_current(&p.brush, b), view.list, width, display);
+                        preset_interactions(resp, p, &mut pick);
+                    }
+                });
+                ui.add_space(3.0);
+            }
+            if presets.is_empty() && library.empty.is_empty() {
+                ui.label(RichText::new(tl!("No brush presets")).color(t.text_faint));
+            }
+        },
+    );
     ui.data_mut(|d| d.insert_temp(view_id(), view));
     pick
 }
 
 /// A group's header row: chevron, folder, name, count. Returns true when clicked (toggle).
-fn group_header(ui: &mut egui::Ui, label: &str, open: bool, count: usize) -> bool {
+fn group_header(ui: &mut egui::Ui, label: &str, open: bool, count: usize) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
     if resp.hovered() {
@@ -229,41 +328,78 @@ fn group_header(ui: &mut egui::Ui, label: &str, open: bool, count: usize) -> boo
     ui.painter().text(pos2(x + 37.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::semibold(12.0), t.text);
     ui.painter().text(pos2(r.right() - 6.0, r.center().y), egui::Align2::RIGHT_CENTER, count.to_string(), theme::medium(11.0), t.text_faint);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, label));
-    resp.clicked()
+    resp
 }
 
-/// One preset: its tip thumbnail (scaled by size) and its size. Returns true when clicked.
-fn cell(ui: &mut egui::Ui, p: &BrushPreset, current: bool, list: bool, width: f32) -> bool {
+fn preset_interactions(resp: egui::Response, preset: &BrushPreset, pick: &mut Option<Pick>) {
+    if resp.clicked() {
+        *pick = Some(Pick::Preset(preset.name.clone()));
+    }
+    resp.context_menu(|ui| {
+        remember_menu(&resp);
+        widgets::menu_scroll(ui, |ui| menus::preset(ui, preset, pick));
+    });
+}
+
+fn cell(ui: &mut egui::Ui, p: &BrushPreset, current: bool, list: bool, width: f32, display: &BrushPickerDisplay) -> egui::Response {
     if list {
-        return stroke_card(ui, p, current, width, Sense::click()).clicked();
+        return preset_card(ui, p, current, width, Sense::click(), display);
     }
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(CELL, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, current, &p.name));
     if !ui.is_rect_visible(r) {
-        return resp.clicked();
+        return resp;
     }
-    if current {
-        ui.painter().rect_filled(r, 3.0, t.accent_soft);
-        ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(r, 3.0, t.hover);
-    } else {
-        ui.painter().rect_filled(r, 3.0, t.field);
-    }
-    let pb = &p.brush;
-    // The Brushes tab's thumbnail slot, so both share one cached texture per preset.
-    let tip = brush_preview::tip_texture(ui.ctx(), &format!("brushes-tip:{}", p.name), &pb.tip, (pb.hardness, pb.angle, pb.roundness), 36, t.text);
-    let ir = egui::Rect::from_center_size(pos2(r.center().x, r.top() + 20.0), vec2(32.0, 32.0) * crate::brush_sections::thumb_scale(pb.size));
-    ui.painter().image(tip.id(), ir, full_uv(), Color32::WHITE);
-    ui.painter().text(
-        pos2(r.center().x, r.bottom() - 7.0),
-        egui::Align2::CENTER_CENTER,
-        format!("{}", pb.size.round() as i64),
-        egui::FontId::proportional(9.5),
-        t.text_dim,
+    let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    painter.rect_filled(
+        r,
+        3.0,
+        if current {
+            t.accent_soft
+        } else if resp.hovered() {
+            t.hover
+        } else {
+            t.field
+        },
     );
-    resp.on_hover_text(&p.name).clicked()
+    if current {
+        painter.rect_stroke(r, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    }
+    if display.tips {
+        let ir = egui::Rect::from_center_size(pos2(r.center().x, r.top() + 15.0), vec2(25.0, 25.0) * crate::brush_sections::thumb_scale(p.brush.size));
+        paint_tip(ui, &painter, p, ir, t.text);
+    }
+    if display.strokes {
+        let top = if display.tips { r.top() + 25.0 } else { r.top() + 6.0 };
+        let bottom = r.bottom() - if display.names { 14.0 } else { 2.0 };
+        paint_stroke(ui, &painter, p, egui::Rect::from_min_max(pos2(r.left() + 2.0, top), pos2(r.right() - 2.0, bottom)), t.text);
+    }
+    if display.extra_info {
+        painter.text(r.min + vec2(2.0, 2.0), egui::Align2::LEFT_TOP, format!("{}", p.brush.size.round() as i64), egui::FontId::proportional(9.0), t.text_dim);
+    }
+    if display.names {
+        paint_name(&painter, r, p, 9.5, t.text);
+    }
+    resp.on_hover_text(&p.name)
+}
+
+fn paint_tip(ui: &egui::Ui, painter: &egui::Painter, p: &BrushPreset, rect: egui::Rect, color: Color32) {
+    let b = &p.brush;
+    let tip = brush_preview::tip_texture(ui.ctx(), &format!("brushes-tip:{}", p.name), &b.tip, (b.hardness, b.angle, b.roundness), 36, color);
+    painter.image(tip.id(), rect, full_uv(), Color32::WHITE);
+}
+
+fn paint_stroke(ui: &egui::Ui, painter: &egui::Painter, p: &BrushPreset, rect: egui::Rect, color: Color32) {
+    let stroke = brush_preview::stroke_texture(ui.ctx(), &format!("brushes-stroke:{}", p.name), &p.brush, 256, 44, color);
+    painter.image(stroke.id(), rect, full_uv(), Color32::WHITE);
+}
+
+fn paint_name(painter: &egui::Painter, r: egui::Rect, p: &BrushPreset, size: f32, color: Color32) {
+    let mut name = egui::text::LayoutJob::simple_singleline(p.name.clone(), egui::FontId::proportional(size), color);
+    name.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 8.0).max(0.0));
+    let galley = painter.layout_job(name);
+    painter.galley(pos2(r.left() + 4.0, r.bottom() - 3.0 - galley.size().y), galley, color);
 }
 
 pub(crate) const STROKE_CARD_HEIGHT: f32 = 62.0;
@@ -284,8 +420,18 @@ pub(crate) fn stroke_card_width(width: f32) -> f32 {
 /// Shared preset card: the stroke owns the upper region; its name uses one full-width bottom
 /// line. Keep the same response for the Brushes panel's selection and drag/drop behavior.
 pub(crate) fn stroke_card(ui: &mut egui::Ui, p: &BrushPreset, current: bool, width: f32, sense: Sense) -> egui::Response {
+    preset_card(ui, p, current, width, sense, &BrushPickerDisplay::default())
+}
+
+fn preset_card(ui: &mut egui::Ui, p: &BrushPreset, current: bool, width: f32, sense: Sense, display: &BrushPickerDisplay) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let (r, resp) = ui.allocate_exact_size(vec2(width, STROKE_CARD_HEIGHT), sense);
+    let has_preview = display.strokes || display.tips;
+    let height = match (has_preview, display.names) {
+        (true, true) => STROKE_CARD_HEIGHT,
+        (true, false) => 44.0,
+        _ => 22.0,
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, height), sense);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, current, &p.name));
     if ui.is_rect_visible(r) {
         let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
@@ -303,18 +449,32 @@ pub(crate) fn stroke_card(ui: &mut egui::Ui, p: &BrushPreset, current: bool, wid
         if current {
             painter.rect_stroke(r, t.radius_sm, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         }
-        let pb = &p.brush;
-        let tip = brush_preview::tip_texture(ui.ctx(), &format!("brushes-tip:{}", p.name), &pb.tip, (pb.hardness, pb.angle, pb.roundness), 36, t.text);
-        let tip_rect = egui::Rect::from_center_size(r.min + vec2(19.0, 19.0), vec2(26.0, 26.0) * crate::brush_sections::thumb_scale(pb.size));
-        painter.image(tip.id(), tip_rect, full_uv(), Color32::WHITE);
-        painter.text(r.min + vec2(5.0, 40.0), egui::Align2::LEFT_BOTTOM, format!("{}", pb.size.round() as i64), egui::FontId::proportional(9.0), t.text_dim);
-        let stroke = brush_preview::stroke_texture(ui.ctx(), &format!("brushes-stroke:{}", p.name), pb, 256, 44, t.text);
-        let stroke_rect = egui::Rect::from_min_max(r.min + vec2(39.0, 3.0), pos2(r.right() - 5.0, r.top() + 42.0));
-        painter.image(stroke.id(), stroke_rect, full_uv(), Color32::WHITE);
-        let mut name = egui::text::LayoutJob::simple_singleline(p.name.clone(), egui::FontId::proportional(11.0), t.text);
-        name.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 10.0).max(0.0));
-        let galley = painter.layout_job(name);
-        painter.galley(pos2(r.left() + 5.0, r.bottom() - 4.0 - galley.size().y), galley, t.text);
+        if display.tips {
+            let tip_rect = egui::Rect::from_center_size(r.min + vec2(19.0, 19.0), vec2(26.0, 26.0) * crate::brush_sections::thumb_scale(p.brush.size));
+            paint_tip(ui, &painter, p, tip_rect, t.text);
+        }
+        if display.extra_info {
+            let baseline = if has_preview { 40.0 } else { 16.0 };
+            painter.text(
+                r.min + vec2(5.0, baseline),
+                egui::Align2::LEFT_BOTTOM,
+                format!("{}", p.brush.size.round() as i64),
+                egui::FontId::proportional(9.0),
+                t.text_dim,
+            );
+        }
+        if display.strokes {
+            let left = if display.tips || display.extra_info { 39.0 } else { 5.0 };
+            let rect = egui::Rect::from_min_max(r.min + vec2(left, 3.0), pos2(r.right() - 5.0, r.top() + 42.0));
+            paint_stroke(ui, &painter, p, rect, t.text);
+        }
+        if display.names {
+            let mut name_rect = r;
+            if !has_preview && display.extra_info {
+                name_rect.min.x += 34.0;
+            }
+            paint_name(&painter, name_rect, p, 11.0, t.text);
+        }
     }
     resp.on_hover_text(&p.name)
 }
@@ -404,6 +564,90 @@ mod view_tests {
     }
 
     #[test]
+    fn picker_options_change_the_live_view_and_restore_after_restart() {
+        let store = Arc::new(Mutex::new(None));
+        let mut h = picker_on(&store);
+        open(&mut h);
+        h.get_by_label("QA Tip B").click();
+        h.run_steps(3);
+        assert_eq!(h.state().session.prefs().tools.brush_picker_recent, ["QA Tip B"]);
+        assert!(h.query_by_label("Recent Brushes · QA Tip B").is_some());
+        h.get_by_label("Brush picker options").click();
+        h.run_steps(4);
+        h.get_by_label("Show Recent Brushes").click();
+        h.run_steps(3);
+        assert!(!h.state().session.prefs().tools.brush_picker_display.recent);
+        assert!(h.query_by_label("Recent Brushes · QA Tip B").is_none());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(h.state().ui.brush_picker.is_some(), "Esc dismisses the menu first");
+        assert_eq!(crate::prefs_ui::persist(h.state_mut(), f64::MAX), None);
+        let mut restored = picker_on(&store);
+        open(&mut restored);
+        assert_eq!(restored.state().session.prefs().tools.brush_picker_recent, ["QA Tip B"]);
+        assert!(restored.query_by_label("Recent Brushes · QA Tip B").is_none());
+        assert!(restored.query_by_label("QA Tip B").is_some());
+    }
+
+    #[test]
+    fn context_menus_distinguish_brushes_from_folders_and_do_not_select_on_right_click() {
+        let store = Arc::new(Mutex::new(None));
+        let mut h = picker_on(&store);
+        open(&mut h);
+        h.get_by_label("QA Collection B").click_secondary();
+        h.run_steps(3);
+        assert!(h.query_by_label("Rename Group…").is_some());
+        assert!(h.query_by_label("Rename Brush…").is_none());
+        assert!(h.query_by_label("Export Selected Brushes…").is_some());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        h.get_by_label("QA Tip A").click_secondary();
+        h.run_steps(3);
+        assert!(h.query_by_label("Rename Brush…").is_some());
+        assert!(h.query_by_label("Rename Group…").is_none());
+        assert!(h.state().session.prefs().tools.brush_picker_recent.is_empty());
+    }
+
+    #[test]
+    fn smallest_desktop_picker_can_scroll_to_the_last_gear_command() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        app.ui.tool = crate::state::Tool::Brush;
+        let mut h = Harness::builder().with_size(vec2(260.0, 280.0)).build_ui_state(
+            |ui, state: &mut (PhotocraftApp, Option<Pick>)| {
+                if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
+                    return;
+                }
+                let (app, picked) = state;
+                let mut brush = app.session.tools.brush.clone();
+                if let Some(pick) = body_sized(app, ui, &mut brush, 240.0, 100.0) {
+                    *picked = Some(pick);
+                }
+            },
+            (app, None),
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        h.get_by_label("Brush picker options").click();
+        h.run_steps(4);
+        let anchor = h.get_by_label("New Brush Preset…").rect().center();
+        h.event(egui::Event::PointerMoved(anchor));
+        for _ in 0..12 {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -100.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run_steps(4);
+        }
+        let last = h.get_by_label("Legacy Brushes…");
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(260.0, 280.0)).contains(last.rect().center()), "last item is within the picker client area");
+        last.click();
+        h.run_steps(3);
+        assert_eq!(h.state().1, Some(Pick::Manage(Action::ImportLegacy)));
+    }
+
+    #[test]
     fn picker_switches_between_tip_grid_and_stroke_list() {
         let session = photocraft_engine::Session::new();
         let presets = session.tools.presets.clone();
@@ -412,7 +656,15 @@ mod view_tests {
                 if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
                     return;
                 }
-                draw_body(ui, brush, &presets, &mut BTreeSet::new(), 750., 550.);
+                draw_body(
+                    ui,
+                    brush,
+                    &Library { presets: &presets, recent: &[], empty: &[] },
+                    &mut BTreeSet::new(),
+                    &mut BrushPickerDisplay::default(),
+                    750.,
+                    550.,
+                );
             },
             session.tools.brush.clone(),
         );
@@ -442,7 +694,15 @@ mod view_tests {
             let mut h = Harness::builder().with_size(vec2(1100.0, 900.0)).build_ui_state(
                 move |ui, brush: &mut BrushSettings| {
                     if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
-                        draw_body(ui, brush, &presets, &mut BTreeSet::new(), width, 600.0);
+                        draw_body(
+                            ui,
+                            brush,
+                            &Library { presets: &presets, recent: &[], empty: &[] },
+                            &mut BTreeSet::new(),
+                            &mut BrushPickerDisplay::default(),
+                            width,
+                            600.0,
+                        );
                     }
                 },
                 BrushSettings::default(),

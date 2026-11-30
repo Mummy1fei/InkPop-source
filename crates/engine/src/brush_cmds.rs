@@ -715,7 +715,8 @@ fn presets_save(s: &mut Session, p: &Value) -> Result<Value> {
         Some(patch) => merge_brush(&s.tools.brush, patch, cmd)?,
         None => s.tools.brush.clone(),
     };
-    upsert(s, BrushPreset { name: name.clone(), brush, builtin: false, group: String::new() });
+    let group = crate::brush_preset_cmds::group_param(p, "group", cmd)?.unwrap_or_default();
+    upsert(s, BrushPreset { name: name.clone(), brush, builtin: false, group });
     Ok(json!({ "name": name, "count": s.tools.presets.len() }))
 }
 
@@ -727,6 +728,7 @@ fn presets_delete(s: &mut Session, p: &Value) -> Result<Value> {
     if s.tools.presets.len() == before {
         return Err(bad(cmd, format!("no brush preset named `{name}`")));
     }
+    crate::brush_preset_cmds::forget_recent(s, |n| n.eq_ignore_ascii_case(&name));
     s.brush_presets_changed();
     Ok(json!({ "count": s.tools.presets.len() }))
 }
@@ -799,9 +801,13 @@ fn define_from_selection(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn set_brush(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "tools.setBrush";
     let mut b = s.tools.brush.clone();
-    if let Some(name) = p.get("preset").and_then(Value::as_str) {
-        b = find_preset(s, name, cmd)?.brush.clone().picked_over(&s.tools.brush);
-    }
+    let picked = if let Some(name) = p.get("preset").and_then(Value::as_str) {
+        let preset = find_preset(s, name, cmd)?;
+        b = preset.brush.clone().picked_over(&s.tools.brush);
+        Some(preset.name.clone())
+    } else {
+        None
+    };
     if flag(p, "reset", false) {
         b = BrushSettings::default();
     }
@@ -817,6 +823,17 @@ pub(crate) fn set_brush(s: &mut Session, p: &Value) -> Result<Value> {
     }
     b = merge_brush(&b, &patch, cmd)?;
     validate_brush_size(&b, cmd)?;
+    if let Some(name) = picked
+        && !flag(p, "reset", false)
+        && s.prefs().tools.brush_picker_recent.first() != Some(&name)
+    {
+        s.prefs.edit(|prefs| {
+            let recent = &mut prefs.tools.brush_picker_recent;
+            recent.retain(|entry| !entry.eq_ignore_ascii_case(&name));
+            recent.insert(0, name);
+            recent.truncate(12);
+        });
+    }
     let before = std::mem::replace(&mut s.tools.brush, b);
     // A coalesced gesture (one slider drag) journals as one call: remember the brush it started from.
     let key = p.get("coalesce").and_then(Value::as_str).filter(|_| p.get("preset").is_none() && p.get("reset").is_none());
@@ -936,7 +953,14 @@ pub fn specs() -> Vec<CommandSpec> {
             true
         ),
         spec!("brush.presets.list", "List Brush Presets", r##"{"full":bool=false}"##, always, presets_list, false),
-        spec!("brush.presets.save", "Save Brush Preset", r##"{"name":string,"brush":{…BrushSettings}?=current brush}"##, always, presets_save, true),
+        spec!(
+            "brush.presets.save",
+            "Save Brush Preset",
+            r##"{"name":string,"brush":{…BrushSettings}?=current brush,"group":string?}"##,
+            always,
+            presets_save,
+            true
+        ),
         spec!("brush.presets.delete", "Delete Brush Preset", r##"{"name":string}"##, always, presets_delete, true),
         spec!("brush.defineFromSelection", "Define Brush Preset…", r##"{"name":string}"##, has_selection_and_pixels, define_from_selection, true),
         spec!("brush.get", "Get Brush", "{}", always, |s, _| Ok(brush_json(&s.tools.brush)), false),

@@ -678,6 +678,10 @@
 	Swatches	색상 견본
 	Timeline	타임라인
 	Tool Presets	도구 사전 설정
+	Brush Favorites	즐겨찾는 브러시
+	Add to Brush Favorites	브러시 즐겨찾기에 추가
+	Remove from Brush Favorites	브러시 즐겨찾기에서 제거
+	Click the star beside a preset in Tool Presets to add it here.	도구 사전 설정에서 사전 설정 옆의 별을 클릭하면 즐겨찾기에 추가됩니다.
 	Tools	도구
 	About PhotoCraft	PhotoCraft 정보
 	PhotoCraft Website	PhotoCraft 웹사이트
@@ -3037,3 +3041,63 @@ cameraRaw	Color	색상
 	Precise (CPU)	정밀(CPU)
 	Subject Recognition Quality	피사체 인식 품질
 	Fast	빠르게
+
+# Brush picker and library menus
+	Brush picker options	브러시 선택기 옵션
+	New Brush Preset…	새 브러시 사전 설정…
+	New Brush Group…	새 브러시 그룹…
+	Append Default Brushes	기본 브러시 추가
+	Export Selected Brushes…	선택한 브러시 내보내기…
+	Brush Name	브러시 이름
+	Brush Stroke	브러시 획
+	Brush Tip	브러시 끝
+	Show Additional Preset Information	추가 사전 설정 정보 표시
+	Show Search Bar	검색 막대 표시
+	Show Recent Brushes	최근 브러시 표시
+	Recent Brushes	최근 브러시
+	Convert Legacy Tool Presets	이전 도구 사전 설정 변환
+	Legacy Brushes…	이전 버전 브러시…
+
+	Brush Group	브러시 그룹
+	New Brush Group	새 브러시 그룹
+	Convert Tool Presets to Brushes	도구 사전 설정을 브러시로 변환
+	Brush file exceeds 128 MiB.	브러시 파일이 128 MiB를 초과합니다.
+	Choose a Photoshop .abr brush file.	Photoshop 브러시 파일(.abr)을 선택하세요.
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	InkPop(.inkbrushes) 또는 Photoshop(.abr) 브러시 파일을 선택하세요.
+	Save brushes with the .inkbrushes extension.	.inkbrushes 확장자로 브러시를 저장하세요.
+
+	Ungrouped	그룹 없음
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ 새 마스크 만들기
+	Luminance Range	광도 범위
+	Mask Color Range	색상 범위
+	Automatic Selection	자동 선택
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	빠른 모드는 속도를 우선하며 정밀 모드는 CPU로 피사체 경계를 다듬습니다.
+	Waiting for cancellation…	취소 중…
+	Selecting…	선택 중…
+	Cancel Selection	선택 취소
+	Choose a mask to start a local adjustment.	마스크를 선택해 부분 보정을 시작하세요.
+	Drag on the preview to place {mask}.	미리 보기에서 드래그하여 {mask} 배치.
+	Cancel Drawing	그리기 취소
+	Edit Mask	마스크 편집
+	Mask Overlay	마스크 오버레이
+	{mask} (base)	{mask}(기본)
+	Local Adjustments	부분 보정
+	Invert Mask	마스크 반전
+
+# Brush picker and library menus
+	Intersection component	교차 구성 요소
+	Subtract component	구성 요소 빼기
+	Finish Drawing	그리기 완료
+	Position and Shape	위치 및 모양
+	Horizontal Radius	가로 반지름
+	Vertical Radius	세로 반지름
+	Lower Limit	하한
+	Upper Limit	상한
+	Click the image to sample a color.	이미지를 클릭해 색상을 추출하세요.
+	Refine this selection by adding or subtracting a component.	구성 요소를 추가하거나 빼서 선택 영역을 다듬으세요.
+	Drag out from the center to draw an ellipse.	중심에서 바깥쪽으로 드래그하여 타원을 그리세요.
+	Drag the center to move, the edge to resize, or just outside to rotate.	중심을 드래그해 이동하고 가장자리에서 크기를 조절하거나 바로 바깥에서 회전하세요.
+	Drag in the direction of the gradient.	그레이디언트 방향으로 드래그하세요.
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	끝점을 드래그해 그레이디언트를 조정하고 중점을 드래그해 이동하세요.

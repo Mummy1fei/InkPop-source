@@ -5,6 +5,7 @@ use photocraft_algo::camera_raw_masks::{
     BrushStroke, LocalAdjustment, MAX_COMPONENTS, MAX_MASKS, MAX_POINTS, MAX_TOTAL_SHAPES, MaskComponent, MaskShape, PreparedLocalMask,
 };
 use photocraft_engine::camera_raw_mask_cmds::{EditResult, MaskOperation};
+use photocraft_engine::prefs::ImageRecognitionQuality;
 
 type GeneratedMask = Result<(MaskShape, &'static str, bool, serde_json::Value), String>;
 
@@ -424,6 +425,7 @@ impl State {
         changed
     }
     pub(super) fn reset_geometry(&mut self) {
+        self.curve_state = Default::default();
         self.cancel_generation();
         self.operation = None;
         self.rename = None;
@@ -1051,14 +1053,81 @@ fn remove_component(items: &mut [LocalAdjustment], state: &mut State, group: usi
 fn adjustment_section(ui: &mut egui::Ui, title: &'static str, open: bool, body: impl FnOnce(&mut egui::Ui)) -> Rect {
     let start = ui.cursor().min;
     let width = ui.available_width();
-    let t = crate::theme::Tokens::get(ui.ctx());
-    let (divider, _) = ui.allocate_exact_size(vec2(width, 2.0), egui::Sense::hover());
-    ui.painter().line_segment([divider.left_center(), divider.right_center()], egui::Stroke::new(2.0, t.field_border));
     ui.push_id("raw-local-adjustments", |ui| super::section(ui, title, open, body));
     Rect::from_min_max(start, pos2(start.x + width, ui.cursor().min.y))
 }
 
-pub(super) fn panel(ui: &mut egui::Ui, items: &mut Vec<LocalAdjustment>, state: &mut State) -> bool {
+fn shape_title(label: &'static str) -> &'static str {
+    match label {
+        "画笔" => tl!("Brush"),
+        "线性渐变" => tl!("Linear Gradient"),
+        "径向渐变" => tl!("Radial Gradient"),
+        "颜色范围" => tl!("Color Range"),
+        "明亮度范围" => tl!("Luminance Range"),
+        "自动选择" => tl!("Automatic Selection"),
+        other => other,
+    }
+}
+
+fn creation_controls(ui: &mut egui::Ui, items: &mut Vec<LocalAdjustment>, state: &mut State, quality: &mut ImageRecognitionQuality) -> bool {
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+    let width = ui.available_width();
+    let enabled = !state.generating() && items.len() < MAX_MASKS && shape_count(items) < MAX_TOTAL_SHAPES;
+    let mut changed = false;
+    ui.add_enabled_ui(enabled, |ui| {
+        let create = crate::widgets::primary_button(ui, tl!("＋ Create New Mask"), width);
+        egui::Popup::menu(&create).show(|ui| {
+            for (name, shape) in new_shapes() {
+                if ui.button(shape_title(name)).clicked() {
+                    changed |= create_manual(items, state, shape, name, CreationTarget::Group);
+                    ui.close();
+                }
+            }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let spacing = 4.0;
+            ui.spacing_mut().item_spacing.x = spacing;
+            let cell = ((ui.available_width() - spacing * 2.0) / 3.0).max(1.0);
+            for (kind, label) in [("subject", "Subject"), ("sky", "Sky"), ("background", "Background")] {
+                if ui
+                    .add_sized(vec2(cell, 26.0), egui::Button::new(egui::RichText::new(tl!(label)).font(crate::theme::medium(12.0))).truncate())
+                    .on_hover_text(tl!(label))
+                    .clicked()
+                    && let Err(error) = state.generate(kind)
+                {
+                    state.error = Some(error);
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(egui::RichText::new(tl!("Subject Quality:")).font(crate::theme::medium(11.5)).color(tokens.text_dim));
+        let width = ui.available_width().min(112.0);
+        crate::widgets::dropdown(
+            ui,
+            "subject-recognition-quality",
+            quality,
+            &[(ImageRecognitionQuality::Fast, tl!("Fast")), (ImageRecognitionQuality::Precise, tl!("Precise (CPU)"))],
+            width,
+        );
+    })
+    .response
+    .on_hover_text(tl!("Fast prioritizes speed. Precise refines subject edges on the CPU."));
+    if state.pending.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spinner();
+            ui.label(tl!(if state.cancelled { "Waiting for cancellation…" } else { "Selecting…" }));
+            if ui.add_enabled(!state.cancelled, egui::Button::new(tl!("Cancel Selection"))).clicked() {
+                state.cancel_generation();
+            }
+        });
+    }
+    changed
+}
+
+pub(super) fn panel(ui: &mut egui::Ui, items: &mut Vec<LocalAdjustment>, state: &mut State, quality: &mut ImageRecognitionQuality) -> bool {
     let mut dirty = false;
     let mut mask_dirty = false;
     state.manager_rect = None;
@@ -1073,204 +1142,177 @@ pub(super) fn panel(ui: &mut egui::Ui, items: &mut Vec<LocalAdjustment>, state: 
         state.selected_component = None;
     }
     ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            crate::widgets::section_label(ui, "蒙版");
-            ui.add_enabled_ui(!state.generating() && items.len() < MAX_MASKS && shape_count(items) < MAX_TOTAL_SHAPES, |ui| {
-                ui.menu_button("＋ 创建新蒙版", |ui| {
-                    for (label, mask) in new_shapes() {
-                        if ui.button(label).clicked() {
-                            mask_dirty |= create_manual(items, state, mask, label, CreationTarget::Group);
-                            ui.close();
-                        }
-                    }
-                })
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.small("自动选择");
-            for (kind, label) in [("subject", "主体"), ("sky", "天空"), ("background", "背景")] {
-                if ui
-                    .add_enabled(!state.generating() && items.len() < MAX_MASKS && shape_count(items) < MAX_TOTAL_SHAPES, egui::Button::new(label))
-                    .on_hover_text("自动生成蒙版，请检查生成结果。")
-                    .clicked()
-                    && let Err(error) = state.generate(kind)
-                {
-                    state.error = Some(error);
-                }
-            }
-        });
-        if state.pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(if state.cancelled { "已取消，等待任务结束" } else { "正在选择…" });
-                if ui.add_enabled(!state.cancelled, egui::Button::new("取消选择")).clicked() {
-                    state.cancel_generation();
-                }
-            });
+        mask_dirty |= creation_controls(ui, items, state, quality);
+        if items.is_empty() && state.creation.is_none() {
+            ui.label(
+                egui::RichText::new(tl!("Choose a mask to start a local adjustment."))
+                    .font(egui::FontId::proportional(12.0))
+                    .color(crate::theme::Tokens::get(ui.ctx()).text_dim),
+            );
         }
-        if items.is_empty() {
-            ui.small("新建蒙版后，在预览上绘制或拖动，并调整下方参数。");
-        }
-        let manager_tokens = crate::theme::Tokens::get(ui.ctx());
-        let manager_width = ui.available_width();
-        let manager =
-            egui::Frame::NONE.fill(manager_tokens.card).stroke(egui::Stroke::new(1.0, manager_tokens.field_border)).inner_margin(6.0).show(ui, |ui| {
-                ui.set_min_width((manager_width - 14.0).max(1.0));
-                egui::ScrollArea::vertical().id_salt("raw-mask-list").max_height(208.0).auto_shrink([false, true]).show_palette(ui, |ui| {
-                    let tokens = crate::theme::Tokens::get(ui.ctx());
-                    for (i, item) in items.iter_mut().enumerate() {
-                        let group_width = ui.available_width();
-                        egui::Frame::NONE.fill(tokens.card).inner_margin(4.0).show(ui, |ui| {
-                            ui.set_min_width((group_width - 8.0).max(1.0));
-                            ui.horizontal_top(|ui| {
-                                let thumb = thumbnail(ui, state, i, item);
-                                let names_width = ui.available_width();
-                                ui.vertical(|ui| {
-                                    ui.set_min_width(names_width);
-                                    ui.set_max_width(names_width);
-                                    let row = ui
-                                        .push_id(("mask-group", i), |ui| {
-                                            name_row(
-                                                ui,
-                                                &item.name,
-                                                item.enabled,
-                                                state.selected == Some(i),
-                                                (None, thumb),
-                                                RowTarget { group: i, kind: RowKind::Group },
-                                                state,
-                                            )
-                                        })
-                                        .inner;
-                                    state.list_rows.push(ListRow {
-                                        group: i,
-                                        component: None,
-                                        primary: false,
-                                        rect: row.rect,
-                                        name_rect: row.name_rect,
-                                        checkbox_rect: row.checkbox_rect,
-                                        delete_rect: row.delete_rect,
-                                        thumbnail_rect: thumb,
-                                        menu_rect: row.menu_rect,
-                                        menu_visible: row.menu_visible,
-                                        eye_visible: row.eye_visible,
-                                    });
-                                    if row.selected {
-                                        select(state, i, None);
-                                    }
-                                    if state.selected != Some(i) {
-                                        return;
-                                    }
-                                    let row = ui
-                                        .push_id(("mask-primary", i), |ui| {
-                                            name_row(
-                                                ui,
-                                                &format!("{}（基础）", shape_label(&item.mask)),
-                                                item.mask_enabled,
-                                                state.selected_component.is_none(),
-                                                (None, None),
-                                                RowTarget { group: i, kind: RowKind::Primary },
-                                                state,
-                                            )
-                                        })
-                                        .inner;
-                                    state.list_rows.push(ListRow {
-                                        group: i,
-                                        component: None,
-                                        primary: true,
-                                        rect: row.rect,
-                                        name_rect: row.name_rect,
-                                        checkbox_rect: row.checkbox_rect,
-                                        delete_rect: None,
-                                        thumbnail_rect: None,
-                                        menu_rect: row.menu_rect,
-                                        menu_visible: row.menu_visible,
-                                        eye_visible: row.eye_visible,
-                                    });
-                                    if row.selected {
-                                        select(state, i, None);
-                                    }
-                                    for (j, component) in item.components.iter_mut().enumerate() {
+        if !items.is_empty() {
+            let manager_tokens = crate::theme::Tokens::get(ui.ctx());
+            let manager_width = ui.available_width();
+            let manager =
+                egui::Frame::NONE.fill(manager_tokens.card).stroke(egui::Stroke::new(1.0, manager_tokens.field_border)).inner_margin(6.0).show(ui, |ui| {
+                    ui.set_min_width((manager_width - 14.0).max(1.0));
+                    egui::ScrollArea::vertical().id_salt("raw-mask-list").max_height(208.0).auto_shrink([false, true]).show_palette(ui, |ui| {
+                        let tokens = crate::theme::Tokens::get(ui.ctx());
+                        for (i, item) in items.iter_mut().enumerate() {
+                            let group_width = ui.available_width();
+                            egui::Frame::NONE.fill(tokens.card).inner_margin(4.0).show(ui, |ui| {
+                                ui.set_min_width((group_width - 8.0).max(1.0));
+                                ui.horizontal_top(|ui| {
+                                    let thumb = thumbnail(ui, state, i, item);
+                                    let names_width = ui.available_width();
+                                    ui.vertical(|ui| {
+                                        ui.set_min_width(names_width);
+                                        ui.set_max_width(names_width);
                                         let row = ui
-                                            .push_id(("mask-component", i, j), |ui| {
+                                            .push_id(("mask-group", i), |ui| {
                                                 name_row(
                                                     ui,
-                                                    &component.name,
-                                                    component.enabled,
-                                                    state.selected_component == Some(j),
-                                                    (
-                                                        Some(if component.intersect {
-                                                            "∩"
-                                                        } else if component.subtract {
-                                                            "−"
-                                                        } else {
-                                                            "+"
-                                                        }),
-                                                        None,
-                                                    ),
-                                                    RowTarget { group: i, kind: RowKind::Component(j) },
+                                                    &item.name,
+                                                    item.enabled,
+                                                    state.selected == Some(i),
+                                                    (None, thumb),
+                                                    RowTarget { group: i, kind: RowKind::Group },
                                                     state,
                                                 )
                                             })
                                             .inner;
                                         state.list_rows.push(ListRow {
                                             group: i,
-                                            component: Some(j),
+                                            component: None,
                                             primary: false,
                                             rect: row.rect,
                                             name_rect: row.name_rect,
                                             checkbox_rect: row.checkbox_rect,
                                             delete_rect: row.delete_rect,
+                                            thumbnail_rect: thumb,
+                                            menu_rect: row.menu_rect,
+                                            menu_visible: row.menu_visible,
+                                            eye_visible: row.eye_visible,
+                                        });
+                                        if row.selected {
+                                            select(state, i, None);
+                                        }
+                                        if state.selected != Some(i) {
+                                            return;
+                                        }
+                                        let row = ui
+                                            .push_id(("mask-primary", i), |ui| {
+                                                name_row(
+                                                    ui,
+                                                    &crate::i18n::fmt(tl!("{mask} (base)"), &[("mask", shape_title(shape_label(&item.mask)))]),
+                                                    item.mask_enabled,
+                                                    state.selected_component.is_none(),
+                                                    (None, None),
+                                                    RowTarget { group: i, kind: RowKind::Primary },
+                                                    state,
+                                                )
+                                            })
+                                            .inner;
+                                        state.list_rows.push(ListRow {
+                                            group: i,
+                                            component: None,
+                                            primary: true,
+                                            rect: row.rect,
+                                            name_rect: row.name_rect,
+                                            checkbox_rect: row.checkbox_rect,
+                                            delete_rect: None,
                                             thumbnail_rect: None,
                                             menu_rect: row.menu_rect,
                                             menu_visible: row.menu_visible,
                                             eye_visible: row.eye_visible,
                                         });
                                         if row.selected {
-                                            select(state, i, Some(j));
+                                            select(state, i, None);
                                         }
-                                    }
-                                });
-                            });
-                        });
-                    }
-                });
-                let mut addition = None;
-                if let Some(group) = state.selected.filter(|i| *i < items.len()) {
-                    let can_add =
-                        !state.generating() && shape_count(items) < MAX_TOTAL_SHAPES && items.get(group).is_some_and(|a| a.components.len() < MAX_COMPONENTS);
-                    ui.horizontal(|ui| {
-                        for (subtract, label) in [(false, "添加"), (true, "减去")] {
-                            ui.add_enabled_ui(can_add, |ui| {
-                                ui.menu_button(label, |ui| {
-                                    for (name, mask) in new_shapes() {
-                                        if ui.button(name).clicked() {
-                                            addition = Some((group, mask, name, subtract));
-                                            ui.close();
-                                        }
-                                    }
-                                    ui.separator();
-                                    for (kind, name) in [("subject", "主体"), ("sky", "天空"), ("background", "背景")] {
-                                        if ui.button(name).clicked() {
-                                            if let Err(error) = state.generate_for(kind, Some((group, subtract))) {
-                                                state.error = Some(error);
+                                        for (j, component) in item.components.iter_mut().enumerate() {
+                                            let row = ui
+                                                .push_id(("mask-component", i, j), |ui| {
+                                                    name_row(
+                                                        ui,
+                                                        &component.name,
+                                                        component.enabled,
+                                                        state.selected_component == Some(j),
+                                                        (
+                                                            Some(if component.intersect {
+                                                                "∩"
+                                                            } else if component.subtract {
+                                                                "−"
+                                                            } else {
+                                                                "+"
+                                                            }),
+                                                            None,
+                                                        ),
+                                                        RowTarget { group: i, kind: RowKind::Component(j) },
+                                                        state,
+                                                    )
+                                                })
+                                                .inner;
+                                            state.list_rows.push(ListRow {
+                                                group: i,
+                                                component: Some(j),
+                                                primary: false,
+                                                rect: row.rect,
+                                                name_rect: row.name_rect,
+                                                checkbox_rect: row.checkbox_rect,
+                                                delete_rect: row.delete_rect,
+                                                thumbnail_rect: None,
+                                                menu_rect: row.menu_rect,
+                                                menu_visible: row.menu_visible,
+                                                eye_visible: row.eye_visible,
+                                            });
+                                            if row.selected {
+                                                select(state, i, Some(j));
                                             }
-                                            ui.close();
                                         }
-                                    }
-                                })
+                                    });
+                                });
                             });
                         }
                     });
-                }
-                if let Some((group, mask, label, subtract)) = addition {
-                    mask_dirty |= create_manual(items, state, mask, label, CreationTarget::Component { group, subtract });
-                }
-            });
-        state.manager_rect = Some(manager.response.rect);
+                    let mut addition = None;
+                    if let Some(group) = state.selected.filter(|i| *i < items.len()) {
+                        let can_add = !state.generating()
+                            && shape_count(items) < MAX_TOTAL_SHAPES
+                            && items.get(group).is_some_and(|a| a.components.len() < MAX_COMPONENTS);
+                        ui.horizontal(|ui| {
+                            for subtract in [false, true] {
+                                ui.add_enabled_ui(can_add, |ui| {
+                                    ui.menu_button(tl!(if subtract { "Subtract" } else { "Add" }), |ui| {
+                                        for (name, mask) in new_shapes() {
+                                            if ui.button(shape_title(name)).clicked() {
+                                                addition = Some((group, mask, name, subtract));
+                                                ui.close();
+                                            }
+                                        }
+                                        ui.separator();
+                                        for (kind, name) in [("subject", "主体"), ("sky", "天空"), ("background", "背景")] {
+                                            if ui.button(name).clicked() {
+                                                if let Err(error) = state.generate_for(kind, Some((group, subtract))) {
+                                                    state.error = Some(error);
+                                                }
+                                                ui.close();
+                                            }
+                                        }
+                                    })
+                                });
+                            }
+                        });
+                    }
+                    if let Some((group, mask, label, subtract)) = addition {
+                        mask_dirty |= create_manual(items, state, mask, label, CreationTarget::Component { group, subtract });
+                    }
+                });
+            state.manager_rect = Some(manager.response.rect);
+        }
         rename_controls(ui, state);
         if let Some(creation) = &state.creation {
-            ui.small(format!("等待绘制{}：在图像内拖动后创建。", creation.label));
-            if ui.button("取消绘制").on_hover_text("Esc").clicked() {
+            ui.small(crate::i18n::fmt(tl!("Drag on the preview to place {mask}."), &[("mask", shape_title(creation.label))]));
+            if ui.button(tl!("Cancel Drawing")).on_hover_text("Esc").clicked() {
                 end_gesture(state);
             }
         }
@@ -1278,69 +1320,69 @@ pub(super) fn panel(ui: &mut egui::Ui, items: &mut Vec<LocalAdjustment>, state: 
             && let Some(i) = state.selected
             && let Some(a) = items.get_mut(i)
         {
-            ui.horizontal(|ui| {
-                square_checkbox(ui, &mut state.edit, "编辑蒙版");
-                square_checkbox(ui, &mut state.overlay, "显示叠加");
-                mask_dirty |= square_checkbox(ui, &mut a.invert, "反转").changed();
+            ui.horizontal_wrapped(|ui| {
+                square_checkbox(ui, &mut state.edit, tl!("Edit Mask"));
+                square_checkbox(ui, &mut state.overlay, tl!("Mask Overlay"));
+                mask_dirty |= square_checkbox(ui, &mut a.invert, tl!("Invert Mask")).changed();
             });
             if let Some(c) = state.selected_component.and_then(|j| a.components.get_mut(j)) {
                 ui.horizontal(|ui| {
                     if c.intersect {
-                        ui.small("相交组件");
+                        ui.small(tl!("Intersection component"));
                     } else {
-                        mask_dirty |= square_checkbox(ui, &mut c.subtract, "作为减去").changed();
+                        mask_dirty |= square_checkbox(ui, &mut c.subtract, tl!("Subtract component")).changed();
                     }
                 });
             }
             match shape_mut(a, state.selected_component) {
                 MaskShape::Brush { .. } => {
                     ui.horizontal(|ui| {
-                        square_checkbox(ui, &mut state.erase, "擦除");
-                        if ui.button("结束绘制").clicked() {
+                        square_checkbox(ui, &mut state.erase, tl!("Erase"));
+                        if ui.button(tl!("Finish Drawing")).clicked() {
                             state.edit = false;
                         }
                     });
-                    ui.add(egui::Slider::new(&mut state.radius, 0.001..=0.3).text("大小"));
-                    ui.add(egui::Slider::new(&mut state.feather, 0.0..=1.0).text("羽化"));
+                    ui.add(egui::Slider::new(&mut state.radius, 0.001..=0.3).text(tl!("Size")));
+                    ui.add(egui::Slider::new(&mut state.feather, 0.0..=1.0).text(tl!("Feather")));
                 }
                 MaskShape::Radial { center, radius, feather, rotation } => {
-                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text("羽化")).changed();
+                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text(tl!("Feather"))).changed();
                     ui.small(if state.placing {
-                        "从中心向外拖动绘制椭圆。"
+                        tl!("Drag out from the center to draw an ellipse.")
                     } else {
-                        "拖动中心移动；拖动四边缩放；边缘外侧拖动旋转。"
+                        tl!("Drag the center to move, the edge to resize, or just outside to rotate.")
                     });
-                    egui::CollapsingHeader::new("位置与形状").id_salt("raw-mask-geometry").show(ui, |ui| {
-                        mask_dirty |= ui.add(egui::Slider::new(&mut center[0], 0.0..=1.0).text("中心 X")).changed();
-                        mask_dirty |= ui.add(egui::Slider::new(&mut center[1], 0.0..=1.0).text("中心 Y")).changed();
-                        mask_dirty |= ui.add(egui::Slider::new(&mut radius[0], 0.001..=1.0).text("水平半径")).changed();
-                        mask_dirty |= ui.add(egui::Slider::new(&mut radius[1], 0.001..=1.0).text("垂直半径")).changed();
-                        mask_dirty |= ui.add(egui::Slider::new(rotation, -180.0..=180.0).text("旋转角度").suffix("°")).changed();
+                    egui::CollapsingHeader::new(tl!("Position and Shape")).id_salt("raw-mask-geometry").show(ui, |ui| {
+                        mask_dirty |= ui.add(egui::Slider::new(&mut center[0], 0.0..=1.0).text(tl!("Center X"))).changed();
+                        mask_dirty |= ui.add(egui::Slider::new(&mut center[1], 0.0..=1.0).text(tl!("Center Y"))).changed();
+                        mask_dirty |= ui.add(egui::Slider::new(&mut radius[0], 0.001..=1.0).text(tl!("Horizontal Radius"))).changed();
+                        mask_dirty |= ui.add(egui::Slider::new(&mut radius[1], 0.001..=1.0).text(tl!("Vertical Radius"))).changed();
+                        mask_dirty |= ui.add(egui::Slider::new(rotation, -180.0..=180.0).text(tl!("Rotation Angle")).suffix("°")).changed();
                     });
                 }
                 MaskShape::Linear { .. } => {
                     ui.small(if state.placing {
-                        "沿渐变方向拖动；起点无调整，终点完全调整。"
+                        tl!("Drag in the direction of the gradient.")
                     } else {
-                        "拖动端点调整渐变；拖动中点移动。"
+                        tl!("Drag an endpoint to adjust the gradient or the midpoint to move it.")
                     });
                 }
                 MaskShape::Luminance { min, max, feather } => {
-                    mask_dirty |= ui.add(egui::Slider::new(min, 0.0..=*max).text("下限")).changed();
-                    mask_dirty |= ui.add(egui::Slider::new(max, *min..=1.0).text("上限")).changed();
-                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text("平滑")).changed();
+                    mask_dirty |= ui.add(egui::Slider::new(min, 0.0..=*max).text(tl!("Lower Limit"))).changed();
+                    mask_dirty |= ui.add(egui::Slider::new(max, *min..=1.0).text(tl!("Upper Limit"))).changed();
+                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text(tl!("Smooth"))).changed();
                 }
                 MaskShape::Color { color, tolerance, feather } => {
                     mask_dirty |= crate::color_picker_ui::edit_rgb(ui, color).changed();
-                    mask_dirty |= ui.add(egui::Slider::new(tolerance, 0.001..=1.0).text("范围")).changed();
-                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text("平滑")).changed();
-                    ui.small("点击图像取样颜色。");
+                    mask_dirty |= ui.add(egui::Slider::new(tolerance, 0.001..=1.0).text(tl!("Tolerance"))).changed();
+                    mask_dirty |= ui.add(egui::Slider::new(feather, 0.0..=1.0).text(tl!("Smooth"))).changed();
+                    ui.small(tl!("Click the image to sample a color."));
                 }
                 MaskShape::Raster { .. } => {
-                    ui.small("自动选择结果；可添加、减去组件或反转整个蒙版组。");
+                    ui.small(tl!("Refine this selection by adding or subtracting a component."));
                 }
             }
-            crate::widgets::section_label(ui, "局部调整");
+            super::subheading(ui, tl!("Local Adjustments"));
             state.section_rects.push((
                 "Light",
                 adjustment_section(ui, "Light", true, |ui| {

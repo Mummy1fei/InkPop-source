@@ -27,6 +27,7 @@ pub(crate) fn queue_tools(ctx: &egui::Context, action: ToolsFileAction, frame: u
 /// An egui discard pass in the same frame has not applied the native hide commands yet.
 /// A child host must not own the OS picker while it can be hidden or reordered.
 pub(crate) fn process_pending(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    crate::brush_library_actions::process_pending(app, ctx);
     if ctx.viewport_id() != egui::ViewportId::ROOT {
         return;
     }
@@ -53,7 +54,7 @@ pub(crate) fn process_pending(app: &mut PhotocraftApp, ctx: &egui::Context) {
 }
 
 /// Extensions handled here rather than by the document importer.
-pub const PRESET_EXTS: &[&str] = &["abr", "grd", "tpl", "pctools"];
+pub const PRESET_EXTS: &[&str] = &["abr", "grd", "tpl", "pctools", "inkbrushes"];
 
 fn ext(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
@@ -77,6 +78,7 @@ fn source(name: &str, bytes: &[u8]) -> Value {
 /// Import a preset file; `None` when `name` isn't one.
 pub fn open(app: &mut PhotocraftApp, name: &str, bytes: &[u8]) -> Option<Result<(), String>> {
     let (cmd, what) = match ext(name).as_str() {
+        "inkbrushes" => return Some(import_brush_file(app, name, bytes, false).map(|_| ())),
         "abr" => ("brush.presets.importAbr", "brushes"),
         "grd" => ("gradient.presets.importGrd", "gradients"),
         "tpl" => ("tool.presets.importTpl", "tool presets"),
@@ -121,6 +123,50 @@ pub fn open(app: &mut PhotocraftApp, name: &str, bytes: &[u8]) -> Option<Result<
             app.ui.brush_tab = 1;
         }
     }))
+}
+
+/// Append the chosen library; a repeated import cannot replace another folder with the same file name.
+fn import_brush_file(app: &mut PhotocraftApp, name: &str, bytes: &[u8], legacy_only: bool) -> Result<Value, String> {
+    match ext(name).as_str() {
+        "abr" => {
+            let mut p = source(name, bytes);
+            let group = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("Imported Brushes");
+            p["group"] = json!(group);
+            p["replace"] = json!(false);
+            app.run("brush.presets.importAbr", p)
+        }
+        "inkbrushes" if !legacy_only => {
+            if bytes.len() > 128 << 20 {
+                return Err(tl!("Brush file exceeds 128 MiB.").into());
+            }
+            let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+            app.run("brush.presets.import", json!({"text":text}))
+        }
+        _ if legacy_only => Err(tl!("Choose a Photoshop .abr brush file.").into()),
+        _ => Err(tl!("Choose an InkPop .inkbrushes or Photoshop .abr brush file.").into()),
+    }
+}
+
+pub(crate) fn load_brushes(app: &mut PhotocraftApp, legacy_only: bool) -> Result<Value, String> {
+    let Some(picked) = app.pick_file_bytes() else { return Ok(json!({"cancelled":true})) };
+    let (name, bytes) = picked?;
+    import_brush_file(app, &name, &bytes, legacy_only)
+}
+
+pub(crate) fn save_brushes(app: &mut PhotocraftApp, name: &str, selected: Value) -> Result<Value, String> {
+    let safe: String = name.chars().take(80).map(|c| if c.is_control() || "/\\:\"<>|?*".contains(c) { '_' } else { c }).collect();
+    let suggested = if safe.is_empty() { "Brushes.inkbrushes".into() } else { format!("Brushes - {safe}.inkbrushes") };
+    let Some(mut path) = app.services.pick_save.as_mut().and_then(|f| f(&suggested)) else { return Ok(json!({"cancelled":true})) };
+    if ext(&path).is_empty() {
+        path.push_str(".inkbrushes");
+    }
+    if ext(&path) != "inkbrushes" {
+        return Err(tl!("Save brushes with the .inkbrushes extension.").into());
+    }
+    let out = app.run("brush.presets.export", selected)?;
+    let text = out["text"].as_str().ok_or("Missing exported brushes")?;
+    app.services.write.as_mut().ok_or("No writer configured")?(&path, text.as_bytes())?;
+    Ok(json!({"path":path,"count":out["count"]}))
 }
 
 fn native_tools_params(bytes: &[u8], replace: bool) -> Result<Value, String> {
@@ -176,6 +222,37 @@ mod tests {
         assert!(is_preset_file("M工具预设.PCTOOLS"));
         assert!(!is_preset_file("photo.psd"));
         assert!(!is_preset_file("abr"));
+    }
+
+    #[test]
+    fn brush_file_services_export_selected_only_and_reimport_with_the_original_group() {
+        use std::sync::{Arc, Mutex};
+        let saved = Arc::new(Mutex::new(Vec::new()));
+        let sink = saved.clone();
+        let mut app = PhotocraftApp::new(
+            photocraft_engine::Session::new(),
+            crate::Services {
+                pick_save: Some(Box::new(|suggested| {
+                    assert!(!suggested.contains('/'));
+                    Some("My Folder.inkbrushes".into())
+                })),
+                write: Some(Box::new(move |path, data| {
+                    assert_eq!(path, "My Folder.inkbrushes");
+                    *sink.lock().unwrap() = data.to_vec();
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        );
+        app.run("brush.presets.save", json!({"name":"Artist/ink","group":"My folder"})).unwrap();
+        app.run("brush.presets.save", json!({"name":"Secret marker"})).unwrap();
+        save_brushes(&mut app, "Artist/ink", json!({"name":"Artist/ink"})).unwrap();
+        let data = saved.lock().unwrap().clone();
+        assert!(!String::from_utf8_lossy(&data).contains("Secret marker"));
+        app.services.pick_open = Some(Box::new(move || Some(("My Folder.inkbrushes".into(), Ok(data.clone())))));
+        assert_eq!(load_brushes(&mut app, false).unwrap()["count"], 1);
+        assert!(app.session.tools.presets.iter().any(|b| b.name == "Artist/ink 2" && b.group == "My folder"));
+        assert!(load_brushes(&mut app, true).is_err());
     }
 
     #[test]

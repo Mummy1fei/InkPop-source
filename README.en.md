@@ -1,5 +1,7 @@
 # InkPop
 
+[更新记录 / Changelog](CHANGELOG.md)
+
 [中文](README.md) · English
 
 InkPop is built on [PhotoCraft v0.5.0](https://github.com/storytold/photocraft/releases/tag/v0.5.0), released on October 8, 2026. Development of InkPop began the following day.
@@ -32,7 +34,7 @@ The checkout includes the patched windowing crates, UI assets, translations, fon
 
 ## Assemble the portable release
 
-Extract the InkPop v121 Windows portable release to a directory such as `runtime`. From the source checkout, use Python 3.11 or newer to combine the freshly built desktop and CLI executables with the verified runtime files
+Extract the InkPop v125 Windows portable release to a directory such as `runtime`. From the source checkout, use Python 3.11 or newer to combine the freshly built desktop and CLI executables with the verified runtime files
 
 ```powershell
 python packaging/windows/build-public-zip.py --release-dir target/release --runtime-dir runtime --output InkPop-Windows-x64.zip

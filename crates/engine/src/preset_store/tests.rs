@@ -53,6 +53,29 @@ fn user(s: &Session) -> Vec<BrushPreset> {
 }
 
 #[test]
+fn empty_brush_folder_survives_restarts_and_accepts_its_first_brush() {
+    let dir = TempDir::new("empty-folder");
+    let (mut s, _) = session(&dir);
+    s.execute("brush.presets.newGroup", json!({"name":"Sketches"})).unwrap();
+    drop(s);
+    let (mut s, warnings) = session(&dir);
+    assert!(warnings.is_empty());
+    assert!(s.tools.named_brush_groups.contains(&"Sketches".to_string()));
+    assert!(!s.tools.presets.iter().any(|b| b.group == "Sketches"));
+    s.execute("brush.presets.renameGroup", json!({"group":"Sketches","newName":"Details"})).unwrap();
+    s.execute("brush.presets.save", json!({"group":"Details","name":"First pen"})).unwrap();
+    drop(s);
+    let (mut s, _) = session(&dir);
+    assert!(s.tools.presets.iter().any(|b| b.group == "Details" && b.name == "First pen"));
+    s.execute("brush.presets.delete", json!({"name":"First pen"})).unwrap();
+    assert_eq!(s.tools.named_brush_groups, ["Details"]);
+    s.execute("brush.presets.deleteGroup", json!({"group":"Details"})).unwrap();
+    drop(s);
+    let (s, _) = session(&dir);
+    assert!(s.tools.named_brush_groups.is_empty());
+}
+
+#[test]
 fn sessions_have_no_store_by_default() {
     let mut s = Session::new();
     assert!(s.preset_store.is_none(), "headless sessions must stay hermetic");

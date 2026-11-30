@@ -28,6 +28,8 @@ use crate::widgets;
 mod color_spaces;
 #[path = "camera_raw_frame_ui.rs"]
 mod frame;
+#[path = "camera_raw_history_ui.rs"]
+mod history;
 #[path = "camera_raw_live_ui.rs"]
 mod live;
 #[path = "camera_raw_local_cache_ui.rs"]
@@ -169,7 +171,10 @@ pub struct CameraRawDialog {
     layer_name: String,
     pub params: CameraRaw,
     /// Settings when the dialog opened (stored settings of an edited smart filter).
-    original: CameraRaw,
+    original: std::sync::Arc<CameraRaw>,
+    history: history::History,
+    /// Earlier frames from a superseded undo/redo branch must never replace its preview.
+    preview_floor: u64,
     target: Target,
     curve_state: crate::state::PointCurveState,
     curve_channel: CurveChannel,
@@ -282,6 +287,7 @@ impl CameraRawDialog {
         });
         result["view"] = json!(navigation);
         result["tab"] = json!(self.active_tab);
+        result["history"] = self.history.describe();
         result["tabs"] = self.tab_geometry.describe(self.active_tab);
         result["outputOptions"] = json!({"depth":self.output_options.depth,"resolution":self.output_options.resolution});
         result["sourceSize"] = json!([self.full_w, self.full_h]);
@@ -414,6 +420,10 @@ impl CameraRawDialog {
             self.dirty = false;
             return;
         }
+        self.history.pending = true;
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.finish_history();
+        }
         let t0 = crate::gpu_canvas::now_ms();
         let mut p = self.params.clone();
         p.pixel_scale = (self.pw as f32 / self.full_w.max(1) as f32).min(1.0);
@@ -459,6 +469,14 @@ impl CameraRawDialog {
     /// latest-wins: a long slider drag may produce dozens of values, but only the current one is
     /// useful to the artist.
     pub(crate) fn queue_render(&mut self, ctx: &egui::Context) {
+        self.history.pending = true;
+        self.queue_preview(ctx);
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.finish_history();
+        }
+    }
+
+    fn queue_preview(&mut self, ctx: &egui::Context) {
         if let Err(error) = self.prepare_color_source() {
             self.preview_error = Some(error);
             self.dirty = false;
@@ -600,6 +618,7 @@ impl CameraRawDialog {
             Ok(Ok(frame)) => {
                 if (frame.revision > self.preview_revision
                     || frame.revision == self.preview_revision && frame.revision == self.requested_revision && self.proxy_reduced && frame.live.is_none())
+                    && frame.revision >= self.preview_floor
                     && frame.revision <= self.requested_revision
                     && !self.dirty
                 {
@@ -771,13 +790,17 @@ fn open_pixels(
     let grayscale = surf.format().mode == photocraft_color::ColorMode::Grayscale;
     let proxy: std::sync::Arc<[[f32; 4]]> = proxy.into();
     let live_source = live::Source::new(proxy.clone(), pw, ph);
+    let original = std::sync::Arc::new(params.clone());
+    let output_options = color_spaces::OutputOptions::from_prefs(&app.session.prefs().raw_defaults);
     let mut d = CameraRawDialog {
         recognition_source: recognition_source.finish(),
         document: st.doc.id,
         native_close: None,
         layer,
         layer_name: name,
-        original: params.clone(),
+        history: history::History::new(original.clone(), output_options),
+        preview_floor: 0,
+        original,
         params,
         target,
         before_histogram: frame::histogram(&proxy),
@@ -834,7 +857,7 @@ fn open_pixels(
         lut_message: None,
         source_profile,
         color_geometry: Default::default(),
-        output_options: color_spaces::OutputOptions::from_prefs(&app.session.prefs().raw_defaults),
+        output_options,
         active_tab: Default::default(),
         tab_geometry: Default::default(),
     };
@@ -872,6 +895,16 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Val
     let Some(fields) = ui.as_object() else {
         return Some(Err("Camera Raw ui must be an object".into()));
     };
+    for (key, direction) in [("undo", history::Direction::Undo), ("redo", history::Direction::Redo)] {
+        if let Some(flag) = fields.get(key) {
+            if fields.len() != 1 || flag.as_bool() != Some(true) {
+                return Some(Err(format!("Camera Raw {key} must be a separate true flag")));
+            }
+            let Some(d) = app.camera_raw.as_mut() else { return Some(Err("Camera Raw dialog is closed".into())) };
+            d.navigate_history(ctx, direction);
+            return Some(Ok(d.describe(&app.ui.camera_raw_scope, &app.ui.camera_raw_preview)));
+        }
+    }
     for (key, value) in fields {
         match key.as_str() {
             "set" | "scope" | "view" | "preset" | "maskEditor" | "lut" => {}
@@ -1512,6 +1545,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let response = window.show(ctx, |ui| {
         ui.set_min_size(ui.available_size());
         let Some(d) = app.camera_raw.as_mut() else { return };
+        let output_before = (d.output_options, d.params.color_spaces.output);
         d.dirty |= masks::poll_and_start(
             ctx,
             &mut d.masks,
@@ -1662,10 +1696,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     return;
                 }
                 tabs::Tab::Masks => {
-                    ui.horizontal(|ui| {
-                        super::recognition_quality_ui::selector(ui, &mut subject_quality);
-                    });
-                    dirty |= masks::panel(ui, &mut d.params.local_adjustments, &mut d.masks);
+                    dirty |= masks::panel(ui, &mut d.params.local_adjustments, &mut d.masks, &mut subject_quality);
                     return;
                 }
                 tabs::Tab::ColorSpaces => {
@@ -1769,6 +1800,10 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         if d.dirty {
             d.queue_render(ctx);
         }
+        d.history.pending |= output_before != (d.output_options, d.params.color_spaces.output);
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            d.finish_history();
+        }
         // Footer.
         let foot = ERect::from_min_max(pos2(full.left(), full.bottom() - footer_h), full.max);
         painter.rect_filled(foot, 0.0, t.dock);
@@ -1786,6 +1821,11 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         fu.add_space(12.0);
         super::camera_raw_compare_ui::controls(&mut fu, navigation, &mut d.show_before);
         fu.label(egui::RichText::new(format!("{:.0} ms", d.render_ms)).color(t.text_faint));
+        let left = ERect::from_min_size(foot.min + vec2(12.0, 8.0), vec2(60.0, 30.0));
+        let mut hu = ui.new_child(egui::UiBuilder::new().id_salt("raw-history").max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        if let Some(direction) = history::buttons(&mut hu, &d.history).or_else(|| history::keys(ctx)) {
+            d.navigate_history(ctx, direction);
+        }
     });
     if let Some(operation) = app.camera_raw.as_mut().and_then(|dialog| dialog.masks.take_operation())
         && let Err(error) = execute_mask_operation(app, ctx, &operation)

@@ -201,14 +201,19 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         app.collect_screenshots(ui.ctx());
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
         if !s.opened {
+            // Closing from the owner may hide this HWND before its child gets another pass.
+            // Its viewport id is reused, so retire the previous session's gear/row popup
+            // before building this session's rows and their hit targets.
+            brush_picker::clear_menu(ui.ctx());
             reveal(ui.ctx(), ui.ctx().viewport_id());
         }
+        let menu_open = egui::Popup::is_any_open(ui.ctx());
         let (focused, closed, cancel, size, position) = ui.input(|i| {
             let v = i.viewport();
             (
                 v.focused.unwrap_or(i.focused),
                 v.close_requested(),
-                i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter),
+                !menu_open && (i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)),
                 v.inner_rect.filter(|r| r.is_positive() && r.is_finite()).map(|r| r.size()),
                 v.outer_rect.filter(|r| r.is_finite()).map(|r| r.min),
             )
@@ -231,10 +236,11 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         });
         if !dismissed {
             crate::brush_panel::commit_gesture(app, ui.ctx(), &before, &brush);
-            dismissed |= pick == Some(brush_picker::Pick::OpenSettings);
+            dismissed |= matches!(pick, Some(brush_picker::Pick::OpenSettings | brush_picker::Pick::Manage(_)));
             brush_picker::apply(app, ui.ctx(), pick);
         }
         if dismissed {
+            brush_picker::clear_menu(ui.ctx());
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
         }
     });
@@ -271,6 +277,91 @@ mod tests {
         let roles = ctx.data(|data| data.get_temp::<std::collections::HashMap<ViewportId, u8>>(egui::Id::new("photocraft-native-window-roles"))).unwrap();
         assert_eq!(roles.get(&other), Some(&2));
         assert!(!roles.contains_key(&picker));
+    }
+
+    #[test]
+    fn closing_owner_with_gear_open_allows_first_right_click_after_reopen() {
+        // Immediate-viewport renderers are thread-local. Use the real child UI and keep the
+        // same viewport alive across a same-frame owner close/reopen.
+        std::thread::Builder::new()
+            .stack_size(12 * 1024 * 1024)
+            .spawn(|| {
+                use std::{cell::RefCell, rc::Rc};
+                let ctx = egui::Context::default();
+                PhotocraftApp::setup_context(&ctx, crate::theme::ThemeKind::StudioLight);
+                ctx.set_embed_viewports(false);
+                let pending = Rc::new(RefCell::new(Vec::<egui::Event>::new()));
+                let input_events = Rc::clone(&pending);
+                let labels = Rc::new(RefCell::new(Vec::<(String, Pos2)>::new()));
+                let drawn = Rc::clone(&labels);
+                egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+                    let rect = egui::Rect::from_min_size(Pos2::ZERO, vec2(324.0, 480.0));
+                    let mut input = egui::RawInput {
+                        viewport_id: viewport.ids.this,
+                        screen_rect: Some(rect),
+                        events: std::mem::take(&mut *input_events.borrow_mut()),
+                        ..Default::default()
+                    };
+                    let v = input.viewports.entry(viewport.ids.this).or_default();
+                    v.inner_rect = Some(rect);
+                    v.focused = Some(true);
+                    let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+                    fn collect(s: &egui::Shape, result: &mut Vec<(String, Pos2)>) {
+                        match s {
+                            egui::Shape::Text(t) => result.push((t.galley.job.text.clone(), t.visual_bounding_rect().center())),
+                            egui::Shape::Vec(ss) => ss.iter().for_each(|s| collect(s, result)),
+                            _ => {}
+                        }
+                    }
+                    let mut drawn = drawn.borrow_mut();
+                    drawn.clear();
+                    for s in &out.shapes {
+                        collect(&s.shape, &mut drawn);
+                    }
+                    out.textures_delta.clear();
+                });
+                let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+                app.run("file.new", json!({"width":16,"height":16})).unwrap();
+                app.ui.tool = Tool::Brush;
+                let document = app.session.active().unwrap().doc.id;
+                let mut step = |reopen, events: Vec<egui::Event>| {
+                    *pending.borrow_mut() = events;
+                    app.frame += 1;
+                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        if reopen {
+                            close(&mut app, ui.ctx());
+                            open_at(&mut app, ui.ctx(), ViewportId::ROOT, document, [10.0, 10.0]);
+                        }
+                        show(&mut app, ui.ctx());
+                    });
+                    output.textures_delta.clear();
+                };
+                let click = |pos, button| {
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton { pos, button, pressed: true, modifiers: egui::Modifiers::NONE },
+                        egui::Event::PointerButton { pos, button, pressed: false, modifiers: egui::Modifiers::NONE },
+                    ]
+                };
+                let painted = |s: &str| labels.borrow().iter().any(|(label, _)| label == s);
+                step(true, vec![]);
+                for _ in 0..3 {
+                    step(false, vec![]);
+                }
+                let group = labels.borrow().iter().find(|(l, _)| l == "General").unwrap().1;
+                step(false, click(egui::pos2(302.0, 22.0), egui::PointerButton::Primary));
+                step(false, vec![]);
+                assert!(painted("Show Search Bar"), "the previous picker had its gear menu open");
+                step(true, vec![]);
+                step(false, vec![]);
+                assert!(!painted("Show Search Bar"), "the owner closed the gear menu with the old picker");
+                step(false, click(group, egui::PointerButton::Secondary));
+                step(false, vec![]);
+                assert!(painted("Rename Group…"), "the first right click must target the newly visible folder");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

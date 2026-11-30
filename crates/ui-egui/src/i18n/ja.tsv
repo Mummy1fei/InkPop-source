@@ -698,6 +698,10 @@
 	Swatches	スウォッチ
 	Timeline	タイムライン
 	Tool Presets	ツールプリセット
+	Brush Favorites	お気に入りのブラシ
+	Add to Brush Favorites	ブラシをお気に入りに追加
+	Remove from Brush Favorites	ブラシをお気に入りから削除
+	Click the star beside a preset in Tool Presets to add it here.	「ツールプリセット」でプリセットの横にある星をクリックすると、お気に入りに追加できます。
 	Tools	ツール
 	About PhotoCraft	PhotoCraft について
 	PhotoCraft Website	PhotoCraft の Web サイト
@@ -2438,3 +2442,66 @@ cameraRaw	Color	カラー
 	Precise (CPU)	精密（CPU）
 	Subject Recognition Quality	被写体の認識品質
 	Fast	高速
+
+# Brush picker and library menus
+	Brush picker options	ブラシ選択オプション
+	New Brush Preset…	新規ブラシプリセット…
+	New Brush Group…	新規ブラシグループ…
+	Append Default Brushes	初期設定のブラシを追加
+	Export Selected Brushes…	選択したブラシを書き出し…
+	Brush Name	ブラシ名
+	Brush Stroke	ブラシストローク
+	Brush Tip	ブラシ先端
+	Show Additional Preset Information	プリセットの追加情報を表示
+	Show Search Bar	検索バーを表示
+	Show Recent Brushes	最近使用したブラシを表示
+	Recent Brushes	最近使用したブラシ
+	Convert Legacy Tool Presets	従来のツールプリセットを変換
+	Legacy Brushes…	従来のブラシ…
+
+	Brush Group	ブラシグループ
+	New Brush Group	新規ブラシグループ
+	Convert Tool Presets to Brushes	ツールプリセットをブラシに変換
+	Brush file exceeds 128 MiB.	ブラシファイルが 128 MiB を超えています。
+	Choose a Photoshop .abr brush file.	Photoshop のブラシファイル（.abr）を選択してください。
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	InkPop（.inkbrushes）または Photoshop（.abr）のブラシファイルを選択してください。
+	Save brushes with the .inkbrushes extension.	ブラシは拡張子 .inkbrushes で保存してください。
+
+	Ungrouped	未分類
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ 新しいマスクを作成
+	Color Range	色域
+	Luminance Range	輝度範囲
+	Mask Color Range	色域
+	Automatic Selection	自動選択
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	高速は速度を優先します。精細は CPU で被写体の境界を調整します。
+	Waiting for cancellation…	キャンセル中…
+	Selecting…	選択中…
+	Cancel Selection	選択をキャンセル
+	Choose a mask to start a local adjustment.	マスクを選んで部分補正を開始します。
+	Drag on the preview to place {mask}.	プレビュー上でドラッグして{mask}を配置します。
+	Cancel Drawing	描画をキャンセル
+	Edit Mask	マスクを編集
+	Mask Overlay	マスクオーバーレイ
+	{mask} (base)	{mask}（ベース）
+	Local Adjustments	部分補正
+	Invert Mask	マスクを反転
+
+# Brush picker and library menus
+	Intersection component	交差する構成要素
+	Subtract component	構成要素を減算
+	Finish Drawing	描画を終了
+	Position and Shape	位置と形状
+	Center X	中心 X
+	Center Y	中心 Y
+	Horizontal Radius	横半径
+	Vertical Radius	縦半径
+	Lower Limit	下限
+	Upper Limit	上限
+	Click the image to sample a color.	画像をクリックして色を採取します。
+	Refine this selection by adding or subtracting a component.	構成要素を追加または減算して選択範囲を調整します。
+	Drag out from the center to draw an ellipse.	中心から外側にドラッグして楕円を描きます。
+	Drag the center to move, the edge to resize, or just outside to rotate.	中央をドラッグして移動、縁で拡縮、縁のすぐ外側で回転します。
+	Drag in the direction of the gradient.	グラデーションの方向にドラッグします。
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	端点でグラデーションを調整し、中点で移動します。

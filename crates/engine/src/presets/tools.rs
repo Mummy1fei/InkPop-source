@@ -17,6 +17,9 @@ mod library;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolPreset {
     pub name: String,
+    /// Local library membership. Exchange files omit this personal setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
     /// Tool name as the shell spells it (`"brush"`, `"eraser"`, `"gradient"`, …), case-insensitive.
     pub tool: String,
     #[serde(default)]
@@ -33,29 +36,43 @@ impl Named for ToolPreset {
 }
 
 fn norm(t: &str) -> String {
-    t.to_ascii_lowercase().replace([' ', '_', '-'], "").trim_end_matches("tool").to_string()
+    let folded = t.to_ascii_lowercase().replace([' ', '_', '-'], "");
+    match folded.trim_end_matches("tool") {
+        "paintbrush" => "brush".into(),
+        name => name.into(),
+    }
+}
+
+impl ToolPreset {
+    /// Whether the tool preset can be starred in the personal brush library.
+    pub fn supports_favorites(&self) -> bool {
+        matches!(norm(&self.tool).as_str(), "brush" | "mixerbrush" | "smudge" | "eraser")
+    }
 }
 
 /// A few starting presets (our own).
 pub fn builtin() -> Vec<ToolPreset> {
     let brush = |size: f32, hardness: f32| json!({"brush": {"size": size, "hardness": hardness}});
     vec![
-        ToolPreset { name: "Soft Round 100 px".into(), tool: "brush".into(), options: brush(100.0, 0.0) },
-        ToolPreset { name: "Hard Round 12 px".into(), tool: "brush".into(), options: brush(12.0, 1.0) },
-        ToolPreset { name: "Soft Eraser 60 px".into(), tool: "eraser".into(), options: brush(60.0, 0.0) },
-        ToolPreset { name: "Radial Gradient".into(), tool: "gradient".into(), options: json!({"toolOptions": {"gradient_style": "radial"}}) },
-        ToolPreset { name: "Clone Soft 40 px".into(), tool: "cloneStamp".into(), options: brush(40.0, 0.2) },
+        ToolPreset { name: "Soft Round 100 px".into(), favorite: false, tool: "brush".into(), options: brush(100.0, 0.0) },
+        ToolPreset { name: "Hard Round 12 px".into(), favorite: false, tool: "brush".into(), options: brush(12.0, 1.0) },
+        ToolPreset { name: "Soft Eraser 60 px".into(), favorite: false, tool: "eraser".into(), options: brush(60.0, 0.0) },
+        ToolPreset { name: "Radial Gradient".into(), favorite: false, tool: "gradient".into(), options: json!({"toolOptions": {"gradient_style": "radial"}}) },
+        ToolPreset { name: "Clone Soft 40 px".into(), favorite: false, tool: "cloneStamp".into(), options: brush(40.0, 0.2) },
     ]
 }
 
 fn list(s: &mut Session, p: &Value) -> Result<Value> {
     let filter = str_param(p, "tool").map(norm);
+    let favorites_only =
+        p.get("favoritesOnly").map(|v| v.as_bool().ok_or_else(|| bad("tool.presets.list", "`favoritesOnly` must be a boolean"))).transpose()?.unwrap_or(false);
     let items: Vec<Value> = s
         .presets
         .tool_presets
         .iter()
         .filter(|t| filter.as_ref().is_none_or(|f| norm(&t.tool) == *f))
-        .map(|t| json!({"name": t.name, "tool": t.tool}))
+        .filter(|t| !favorites_only || t.favorite)
+        .map(|t| json!({"name": t.name, "tool": t.tool, "favorite":t.favorite}))
         .collect();
     Ok(json!({"presets": items}))
 }
@@ -94,7 +111,7 @@ fn new_preset(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let groups = [Group::new("", s.presets.tool_presets.clone())];
     let name = super::unique_name(&groups, str_param(p, "name").unwrap_or(&tool));
-    s.presets.tool_presets.push(ToolPreset { name: name.clone(), tool: tool.clone(), options });
+    s.presets.tool_presets.push(ToolPreset { name: name.clone(), favorite: false, tool: tool.clone(), options });
     s.presets_changed();
     Ok(json!({"name": name, "tool": tool}))
 }
@@ -122,8 +139,21 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
 fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "tool.presets.edit";
     let action = req_str(p, "action", CMD)?.to_string();
+    if action == "favorite" {
+        let name = req_str(p, "preset", CMD)?;
+        let favorite = p.get("favorite").and_then(Value::as_bool).ok_or_else(|| bad(CMD, "`favorite` must be a boolean"))?;
+        let preset = s.presets.tool_presets.iter_mut().find(|t| t.name == name).ok_or_else(|| bad(CMD, format!("no tool preset \"{name}\"")))?;
+        if !preset.supports_favorites() {
+            return Err(bad(CMD, "this tool preset does not support brush favorites"));
+        }
+        if preset.favorite != favorite {
+            preset.favorite = favorite;
+            s.presets_changed();
+        }
+        return Ok(json!({"name":name,"favorite":favorite}));
+    }
     if !matches!(action.as_str(), "rename" | "delete") {
-        return Err(bad(CMD, "tool presets support rename and delete"));
+        return Err(bad(CMD, "tool presets support rename, delete and favorite"));
     }
     let mut groups = vec![Group::new("", std::mem::take(&mut s.presets.tool_presets))];
     let r = edit_groups(&mut groups, &action, p, CMD);
@@ -146,7 +176,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Tool Presets",
             menu: &[],
             shortcut: None,
-            params: r##"{"tool":name? (Current Tool Only)} → {presets:[{name,tool}]}"##,
+            params: r##"{"tool":name?,"favoritesOnly":bool=false} → {presets:[{name,tool,favorite}]}"##,
             enabled: always,
             run: list,
             journal: false,
@@ -176,7 +206,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Edit Tool Presets",
             menu: &[],
             shortcut: None,
-            params: r##"{"action":"rename|delete","preset":name|[names],"name":str (rename)}"##,
+            params: r##"{"action":"rename|delete|favorite","preset":name (or [names] for delete),"name":str (rename),"favorite":bool (favorite)}"##,
             enabled: always,
             run: edit,
             journal: true,

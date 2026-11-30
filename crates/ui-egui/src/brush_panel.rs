@@ -278,7 +278,7 @@ pub(crate) fn confirm_new_preset(app: &mut PhotocraftApp, fields: &Map<String, V
         return Err(tl!("A brush with this name already exists").into());
     }
     let brush = fields.get("brush").filter(|b| b.is_object()).ok_or("missing brush settings")?;
-    app.run("brush.presets.save", json!({"name": name, "brush": brush}))
+    app.run("brush.presets.save", json!({"name": name, "brush": brush, "group":fields.get("__brushGroup")}))
 }
 
 pub(crate) fn run_or_status(app: &mut PhotocraftApp, id: &str, p: Value) {

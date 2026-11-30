@@ -443,6 +443,10 @@
 	Swatches	Образцы
 	Timeline	Шкала времени
 	Tool Presets	Наборы инструментов
+	Brush Favorites	Избранные кисти
+	Add to Brush Favorites	Добавить в избранные кисти
+	Remove from Brush Favorites	Удалить из избранных кистей
+	Click the star beside a preset in Tool Presets to add it here.	На панели «Наборы инструментов» нажмите на звёздочку рядом с нужным набором, чтобы добавить его в избранное.
 	Tools	Инструменты
 	Libraries	Библиотеки
 	3D	3D
@@ -2753,3 +2757,70 @@ cameraRaw	Roughness	Неровность
 	Subject Quality:	Качество объекта:
 	Precise (CPU)	Точное (ЦП)
 	Subject Recognition Quality	Качество распознавания объекта
+
+# Brush picker and library menus
+	Brush picker options	Параметры выбора кистей
+	New Brush Preset…	Новый набор параметров кисти…
+	New Brush Group…	Новая группа кистей…
+	Append Default Brushes	Добавить стандартные кисти
+	Import Brushes…	Импортировать кисти…
+	Export Selected Brushes…	Экспортировать выбранные кисти…
+	Brush Name	Название кисти
+	Brush Stroke	Мазок кисти
+	Show Additional Preset Information	Показывать дополнительные сведения
+	Show Search Bar	Показывать строку поиска
+	Show Recent Brushes	Показывать недавние кисти
+	Recent Brushes	Недавние кисти
+	Convert Legacy Tool Presets	Преобразовать старые наборы параметров инструментов
+	Legacy Brushes…	Устаревшие кисти…
+
+	Brush Group	Группа кистей
+	New Brush Group	Новая группа кистей
+	Convert Tool Presets to Brushes	Преобразовать параметры инструментов в кисти
+	Brush file exceeds 128 MiB.	Размер файла кистей превышает 128 МиБ.
+	Choose a Photoshop .abr brush file.	Выберите файл кистей Photoshop (.abr).
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	Выберите файл кистей InkPop (.inkbrushes) или Photoshop (.abr).
+	Save brushes with the .inkbrushes extension.	Сохраните кисти с расширением .inkbrushes.
+
+	Ungrouped	Без группы
+
+	My Brushes	Мои кисти
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ Создать маску
+	Luminance Range	Диапазон яркости
+	Mask Color Range	Цветовой диапазон
+	Automatic Selection	Автоматическое выделение
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	Быстрый режим отдаёт приоритет скорости. Точный уточняет границы объекта на ЦП.
+	Waiting for cancellation…	Отмена…
+	Selecting…	Выделение…
+	Cancel Selection	Отменить выделение
+	Choose a mask to start a local adjustment.	Выберите маску для локальной коррекции.
+	Drag on the preview to place {mask}.	Протяните по области просмотра, чтобы разместить {mask}.
+	Cancel Drawing	Отменить рисование
+	Edit Mask	Редактировать маску
+	Mask Overlay	Наложение маски
+	{mask} (base)	{mask} (основа)
+	Local Adjustments	Локальная коррекция
+	Invert Mask	Инвертировать маску
+
+# Brush picker and library menus
+	Intersection component	Пересекающий компонент
+	Subtract component	Вычесть компонент
+	Finish Drawing	Завершить рисование
+	Position and Shape	Положение и форма
+	Center X	Центр X
+	Center Y	Центр Y
+	Horizontal Radius	Горизонтальный радиус
+	Vertical Radius	Вертикальный радиус
+	Lower Limit	Нижний предел
+	Upper Limit	Верхний предел
+	Click the image to sample a color.	Щёлкните изображение, чтобы взять образец цвета.
+	Refine this selection by adding or subtracting a component.	Уточните выделение, добавляя или вычитая компонент.
+	Drag out from the center to draw an ellipse.	Потяните от центра наружу, чтобы нарисовать эллипс.
+	Drag the center to move, the edge to resize, or just outside to rotate.	Тяните за центр для перемещения, за край для масштабирования или сразу за краем для вращения.
+	Drag in the direction of the gradient.	Потяните в направлении градиента.
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	Тяните конец, чтобы настроить градиент, или середину, чтобы переместить его.
+	Linear Gradient	Линейный градиент
+	Radial Gradient	Радиальный градиент
+	Tolerance	Допуск

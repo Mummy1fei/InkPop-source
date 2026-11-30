@@ -192,12 +192,26 @@ pub(crate) fn take_pressed_command(app: &PhotocraftApp, ctx: &egui::Context, foc
     if !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))) {
         return None;
     }
+    let table = command_table(app, ctx, focus, editing);
+    ctx.input_mut(|i| {
+        let (at, id) = i.events.iter().enumerate().find_map(|(at, e)| Some((at, command_for_event(&table, e)?)))?;
+        i.events.remove(at);
+        Some(id)
+    })
+}
+
+pub(crate) fn command_for_event(table: &[(String, KeyboardShortcut)], event: &egui::Event) -> Option<String> {
+    let egui::Event::Key { key, pressed: true, modifiers, .. } = *event else { return None };
+    table.iter().find(|(_, sc)| key_matches(sc, key, modifiers)).map(|(id, _)| id.clone())
+}
+
+pub(crate) fn command_table(app: &PhotocraftApp, ctx: &egui::Context, focus: Focus, editing: bool) -> Vec<(String, KeyboardShortcut)> {
     const TEXT_OWNED: [&str; 6] = ["edit.copy", "edit.cut", "edit.paste", "edit.copyMerged", "select.all", "edit.pasteSpecial.pasteInPlace"];
     let layer_list = !editing
         && app.ui.panels.layers
         && focus != Focus::Text
         && app.session.active().is_some_and(|st| crate::layer_row_ui::has_keyboard_focus(ctx, st.doc.id));
-    let table: Vec<(String, KeyboardShortcut)> = bindings(app)
+    bindings(app)
         .into_iter()
         .filter_map(|(id, sc)| {
             // The default Clear key is contextual: a Layers selection owns layer deletion,
@@ -210,16 +224,7 @@ pub(crate) fn take_pressed_command(app: &PhotocraftApp, ctx: &egui::Context, foc
                 None
             }
         })
-        .collect();
-    let command = |e: &egui::Event| match e {
-        egui::Event::Key { key, pressed: true, modifiers, .. } => table.iter().find(|(_, sc)| key_matches(sc, *key, *modifiers)).map(|(id, _)| id.clone()),
-        _ => None,
-    };
-    ctx.input_mut(|i| {
-        let (at, id) = i.events.iter().enumerate().find_map(|(at, e)| Some((at, command(e)?)))?;
-        i.events.remove(at);
-        Some(id)
-    })
+        .collect()
 }
 
 /// Why `id` can't run now (the engine's reason when it has one).

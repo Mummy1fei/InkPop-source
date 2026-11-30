@@ -1,5 +1,7 @@
 # InkPop
 
+[更新记录 / Changelog](CHANGELOG.md)
+
 中文 · [English](README.en.md)
 
 InkPop 基于开源项目 [PhotoCraft v0.5.0](https://github.com/storytold/photocraft/releases/tag/v0.5.0) 开发。该版本发布于 2026 年 10 月 8 日，我们于次日开始开发 InkPop。

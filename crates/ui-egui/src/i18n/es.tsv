@@ -694,6 +694,10 @@
 	Swatches	Muestras
 	Timeline	Línea de tiempo
 	Tool Presets	Preajustes de herramienta
+	Brush Favorites	Pinceles favoritos
+	Add to Brush Favorites	Añadir a pinceles favoritos
+	Remove from Brush Favorites	Quitar de pinceles favoritos
+	Click the star beside a preset in Tool Presets to add it here.	En Preajustes de herramienta, haz clic en la estrella junto a un preajuste para añadirlo a tus favoritos.
 	Tools	Herramientas
 	About PhotoCraft	Acerca de PhotoCraft
 	PhotoCraft Website	Sitio web de PhotoCraft
@@ -2524,3 +2528,65 @@ cameraRaw	Amount	Cantidad
 	Precise (CPU)	Preciso (CPU)
 	Subject Recognition Quality	Calidad del reconocimiento del sujeto
 	Fast	Rápido
+
+# Brush picker and library menus
+	Brush picker options	Opciones del selector de pinceles
+	New Brush Preset…	Nuevo ajuste preestablecido de pincel…
+	New Brush Group…	Nuevo grupo de pinceles…
+	Append Default Brushes	Añadir pinceles predeterminados
+	Export Selected Brushes…	Exportar pinceles seleccionados…
+	Brush Name	Nombre del pincel
+	Brush Stroke	Trazo del pincel
+	Brush Tip	Punta del pincel
+	Show Additional Preset Information	Mostrar información adicional del ajuste
+	Show Search Bar	Mostrar barra de búsqueda
+	Show Recent Brushes	Mostrar pinceles recientes
+	Recent Brushes	Pinceles recientes
+	Convert Legacy Tool Presets	Convertir ajustes de herramientas antiguos
+	Legacy Brushes…	Pinceles heredados…
+
+	Brush Group	Grupo de pinceles
+	New Brush Group	Nuevo grupo de pinceles
+	Convert Tool Presets to Brushes	Convertir ajustes de herramientas en pinceles
+	Brush file exceeds 128 MiB.	El archivo de pinceles supera los 128 MiB.
+	Choose a Photoshop .abr brush file.	Elija un archivo de pinceles de Photoshop (.abr).
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	Elija un archivo de pinceles de InkPop (.inkbrushes) o Photoshop (.abr).
+	Save brushes with the .inkbrushes extension.	Guarde los pinceles con la extensión .inkbrushes.
+
+	Ungrouped	Sin grupo
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ Crear nueva máscara
+	Luminance Range	Rango de luminancia
+	Mask Color Range	Gama de colores
+	Automatic Selection	Selección automática
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	El modo rápido prioriza la velocidad. El preciso refina los bordes del sujeto en la CPU.
+	Waiting for cancellation…	Cancelando…
+	Selecting…	Seleccionando…
+	Cancel Selection	Cancelar selección
+	Choose a mask to start a local adjustment.	Elija una máscara para iniciar un ajuste local.
+	Drag on the preview to place {mask}.	Arrastre sobre la vista previa para colocar {mask}.
+	Cancel Drawing	Cancelar dibujo
+	Edit Mask	Editar máscara
+	Mask Overlay	Superposición de máscara
+	{mask} (base)	{mask} (base)
+	Local Adjustments	Ajustes locales
+	Invert Mask	Invertir máscara
+
+# Brush picker and library menus
+	Intersection component	Componente de intersección
+	Subtract component	Restar componente
+	Finish Drawing	Terminar el dibujo
+	Position and Shape	Posición y forma
+	Center X	Centro X
+	Center Y	Centro Y
+	Horizontal Radius	Radio horizontal
+	Vertical Radius	Radio vertical
+	Lower Limit	Límite inferior
+	Upper Limit	Límite superior
+	Click the image to sample a color.	Haga clic en la imagen para tomar una muestra de color.
+	Refine this selection by adding or subtracting a component.	Afine la selección añadiendo o restando un componente.
+	Drag out from the center to draw an ellipse.	Arrastre hacia fuera desde el centro para dibujar una elipse.
+	Drag the center to move, the edge to resize, or just outside to rotate.	Arrastre el centro para mover, el borde para cambiar el tamaño o justo fuera para girar.
+	Drag in the direction of the gradient.	Arrastre en la dirección del degradado.
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	Arrastre un extremo para ajustar el degradado o el punto medio para moverlo.

@@ -133,7 +133,7 @@ fn import_tpl(s: &mut Session, p: &Value) -> Result<Value> {
                 if let Some(strength) = preset.strength {
                     options["toolOptions"] = json!({"strength": strength});
                 }
-                s.presets.tool_presets.push(crate::presets::tools::ToolPreset { name, tool: preset.tool, options });
+                s.presets.tool_presets.push(crate::presets::tools::ToolPreset { name, favorite: false, tool: preset.tool, options });
             }
             s.presets_changed();
             Ok(json!({"group": group, "count": names.len(), "imported": names, "skipped": imported.skipped, "warnings": imported.warnings}))

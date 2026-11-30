@@ -294,6 +294,24 @@ impl Default for Workspace {
     }
 }
 
+/// Visible parts of the quick brush preset picker.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BrushPickerDisplay {
+    pub names: bool,
+    pub strokes: bool,
+    pub tips: bool,
+    pub extra_info: bool,
+    pub search: bool,
+    pub recent: bool,
+}
+
+impl Default for BrushPickerDisplay {
+    fn default() -> Self {
+        Self { names: true, strokes: true, tips: true, extra_info: true, search: true, recent: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Tools {
@@ -314,6 +332,8 @@ pub struct Tools {
     pub brush_picker_size: [f32; 2],
     /// Brush preset picker folders the user has collapsed.
     pub brush_picker_collapsed_groups: BTreeSet<String>,
+    pub brush_picker_display: BrushPickerDisplay,
+    pub brush_picker_recent: Vec<String>,
     /// Pen tablets: pressure, tilt and rotation reach the brush (off: a pen paints like a mouse).
     pub use_tablet_pressure: bool,
 }
@@ -333,6 +353,8 @@ impl Default for Tools {
             right_click_with_painting_tools: RightClickPaint::BrushPicker,
             brush_picker_size: [324.0, 480.0],
             brush_picker_collapsed_groups: BTreeSet::new(),
+            brush_picker_display: BrushPickerDisplay::default(),
+            brush_picker_recent: Vec::new(),
             use_tablet_pressure: true,
         }
     }
@@ -892,7 +914,10 @@ pub const HIDDEN_UNTIL_IMPLEMENTED: &[&str] = &[
 /// Is the preference at `path` (`"section.key"`) hidden from the Preferences dialog?
 pub fn is_hidden(path: &str) -> bool {
     // The picker owns its geometry and folder state.
-    matches!(path, "tools.brushPickerSize" | "tools.brushPickerCollapsedGroups" | "general.placeModeVersion") || HIDDEN_UNTIL_IMPLEMENTED.contains(&path)
+    matches!(
+        path,
+        "tools.brushPickerSize" | "tools.brushPickerCollapsedGroups" | "tools.brushPickerDisplay" | "tools.brushPickerRecent" | "general.placeModeVersion"
+    ) || HIDDEN_UNTIL_IMPLEMENTED.contains(&path)
 }
 
 /// Choices of an enumerated preference (dotted path, e.g. `"cursors.painting"`).

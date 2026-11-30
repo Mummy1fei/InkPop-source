@@ -52,7 +52,7 @@ fn chosen<'a>(s: &'a Session, p: &Value, cmd: &str) -> Result<Vec<&'a ToolPreset
 
 fn export(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "tool.presets.export";
-    let presets: Vec<_> = chosen(s, p, CMD)?.into_iter().cloned().collect();
+    let presets: Vec<_> = chosen(s, p, CMD)?.into_iter().map(|t| ToolPreset { favorite: false, ..t.clone() }).collect();
     if presets.len() > MAX_PRESETS {
         return Err(bad(CMD, "too many presets"));
     }
@@ -96,6 +96,7 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     let mut taken: BTreeSet<String> = if replace { BTreeSet::new() } else { s.presets.tool_presets.iter().map(|t| t.name.to_lowercase()).collect() };
     let mut incoming = library.presets;
     for t in &mut incoming {
+        t.favorite = false;
         t.name = unique_name(&mut taken, &t.name);
     }
     let names: Vec<_> = incoming.iter().map(|t| t.name.clone()).collect();
@@ -179,6 +180,7 @@ mod tests {
             ..Default::default()
         };
         s.presets.tool_presets = vec![ToolPreset {
+            favorite: false,
             name: "墨笔".into(),
             tool: "mixerBrush".into(),
             options: json!({"brush":brush,"foreground":[0.1,0.2,0.3,1.0],"toolOptions":{"strength":73.0},"extension":{"future":true}}),
@@ -227,7 +229,7 @@ mod tests {
     #[test]
     fn append_count_and_collision_names_stay_bounded() {
         let mut s = Session::new();
-        let entry = ToolPreset { name: "字".repeat(255), tool: "brush".into(), options: json!({}) };
+        let entry = ToolPreset { name: "字".repeat(255), favorite: false, tool: "brush".into(), options: json!({}) };
         s.presets.tool_presets = vec![entry.clone(); MAX_PRESETS];
         let text = serde_json::to_string(&Library { format: FORMAT.into(), version: 1, presets: vec![entry.clone()] }).unwrap();
         assert!(import(&mut s, &json!({"text":text})).is_err());

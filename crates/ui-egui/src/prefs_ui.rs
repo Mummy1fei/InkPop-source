@@ -1659,7 +1659,10 @@ mod tests {
                     // Internal migration metadata never generates a user-facing label.
                     // Keep checking all pre-existing preference labels, including hidden ones.
                     let path = format!("{sec}.{k}");
-                    if matches!(path.as_str(), "general.placeModeVersion" | "tools.brushPickerCollapsedGroups") {
+                    if matches!(
+                        path.as_str(),
+                        "general.placeModeVersion" | "tools.brushPickerCollapsedGroups" | "tools.brushPickerDisplay" | "tools.brushPickerRecent"
+                    ) {
                         assert!(prefs::is_hidden(&path));
                         continue;
                     }
@@ -2362,6 +2365,7 @@ mod workspace_save_tests {
         for fast in [false, true] {
             let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
             app.session.presets.tool_presets.push(photocraft_engine::presets::tools::ToolPreset {
+                favorite: false,
                 name: "large test".into(),
                 tool: "mixerBrush".into(),
                 options: json!({"bitmap":"x".repeat(32*1024*1024)}),

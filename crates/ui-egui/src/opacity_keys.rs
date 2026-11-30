@@ -57,22 +57,26 @@ fn digit(k: Key) -> Option<u8> {
     })
 }
 
+pub(crate) fn digit_press(event: &Event) -> Option<(u8, bool)> {
+    let Event::Key { key, physical_key, pressed: true, modifiers, .. } = *event else { return None };
+    // The physical key keeps Shift+digit a digit on layouts that report a symbol.
+    if modifiers.command || modifiers.ctrl || modifiers.alt {
+        return None;
+    }
+    Some((physical_key.and_then(digit).or_else(|| digit(key))?, modifiers.shift))
+}
+
 /// Consumes this frame's unmodified (or ⇧) digit presses and applies them.
 pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let presses: Vec<(u8, bool)> = ctx.input_mut(|i| {
         let mut out = Vec::new();
-        i.events.retain(|e| match e {
-            // The physical key, so ⇧+digit is still a digit whatever symbol the layout puts there.
-            Event::Key { key, physical_key, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.ctrl && !modifiers.alt => {
-                match physical_key.and_then(digit).or_else(|| digit(*key)) {
-                    Some(d) => {
-                        out.push((d, modifiers.shift));
-                        false
-                    }
-                    None => true,
-                }
+        i.events.retain(|e| {
+            if let Some(press) = digit_press(e) {
+                out.push(press);
+                false
+            } else {
+                true
             }
-            _ => true,
         });
         out
     });

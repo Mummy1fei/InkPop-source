@@ -1,6 +1,39 @@
 use super::*;
 use egui_kittest::{Harness, kittest::Queryable};
 
+#[test]
+fn empty_mask_sidebar_keeps_three_equal_actions_and_omits_the_empty_list() {
+    for language in ["en", "zh-hans"] {
+        let lang = crate::i18n::Lang::from_code(language).unwrap();
+        let _scope = crate::i18n::language_scope(lang);
+        for width in [218.0, 300.0] {
+            let mut h = Harness::builder().with_size(vec2(width + 20.0, 400.0)).build_ui_state(
+                move |ui, state: &mut State| {
+                    let _scope = crate::i18n::language_scope(lang);
+                    if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                        return;
+                    }
+                    ui.set_width(width);
+                    panel(ui, &mut Vec::new(), state, &mut ImageRecognitionQuality::Fast);
+                },
+                State::default(),
+            );
+            crate::PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ALL[0]);
+            h.run_steps(3);
+            let create = h.get_by_label(tl!("＋ Create New Mask")).rect();
+            let options = ["Subject", "Sky", "Background"].map(|name| h.get_by_label(tl!(name)).rect());
+            for rect in &options {
+                assert!((rect.width() - options[0].width()).abs() < 1.1);
+                assert!((rect.top() - options[0].top()).abs() < 1.1);
+                assert!(rect.top() >= create.bottom());
+                assert!(rect.left() >= create.left() - 1.0 && rect.right() <= create.right() + 1.0);
+            }
+            assert!(h.get_by_label(tl!("Subject Quality:")).rect().top() >= options[0].bottom());
+            assert!(h.state().manager_rect.is_none());
+        }
+    }
+}
+
 struct Fixture {
     items: Vec<LocalAdjustment>,
     state: State,
@@ -55,7 +88,8 @@ impl eframe::App for Fixture {
             ui.painter().rect_filled(props, 0.0, t.dock);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("creation-props").max_rect(props.shrink(8.0)));
             child.set_clip_rect(props);
-            let panel_changed = egui::ScrollArea::vertical().show(&mut child, |ui| panel(ui, &mut self.items, &mut self.state)).inner;
+            let panel_changed =
+                egui::ScrollArea::vertical().show(&mut child, |ui| panel(ui, &mut self.items, &mut self.state, &mut ImageRecognitionQuality::default())).inner;
             self.escape_seen_after_panel |= ui.input(|input| input.key_pressed(egui::Key::Escape));
             let operation_changed = if let Some(operation) = self.state.take_operation() {
                 let result = photocraft_engine::camera_raw_mask_cmds::apply(&self.items, &operation).unwrap();

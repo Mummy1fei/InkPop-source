@@ -579,6 +579,46 @@ fn every_section_draws_without_issuing_commands() {
 }
 
 #[test]
+fn brushes_panel_uses_picker_menus_and_renames_the_clicked_folder_inline() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut h = harness(1, 0);
+    let app = h.state_mut();
+    app.session.tools.presets.clear();
+    for (n, g) in [("Loose pen", ""), ("Filed pen", UNGROUPED)] {
+        app.session.tools.presets.push(paint::BrushPreset { name: n.into(), group: g.into(), builtin: false, brush: Default::default() });
+    }
+    app.session.tools.named_brush_groups = vec!["Empty folder".into()];
+    app.session.brush_presets_changed();
+    h.run_steps(4);
+    h.get_by_label("Ungrouped").click_secondary();
+    h.run_steps(3);
+    assert!(h.query_by_label("New Brush Group…").is_some());
+    assert!(h.query_by_label("Export Selected Brushes…").is_some());
+    h.get_by_label("Rename Group…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.brushes_panel.renaming.as_ref().unwrap().name, "");
+    h.state_mut().ui.brushes_panel.renaming = None;
+    h.run_steps(2);
+    h.get_by_label("My Brushes").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Rename Group…").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ui.brushes_panel.renaming.as_ref().unwrap().name, UNGROUPED);
+    h.state_mut().ui.brushes_panel.renaming = None;
+    h.run_steps(2);
+    h.get_by_label("Empty folder").click_secondary();
+    h.run_steps(3);
+    assert!(h.query_by_label("New Brush Preset…").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Filed pen").click_secondary();
+    h.run_steps(3);
+    assert!(h.query_by_label("Import Brushes…").is_some());
+    assert!(h.query_by_label("Rename Brush…").is_some());
+    assert!(h.query_by_label("Delete Group").is_none());
+}
+
+#[test]
 fn brushes_panel_groups_collapse_and_filter() {
     let mut h = harness(1, 0);
     let groups = grouped_presets(&h.state().session.tools.presets);
@@ -741,6 +781,12 @@ fn options_bar_reaches_brush_settings_and_the_preset_library() {
     // The chip's picker lists the session's presets in their groups, not a fixed set of tips.
     h.get_by_label("Brush Preset picker").click();
     h.run_steps(3);
+    h.get_by_label("Brush picker options").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Show Recent Brushes").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Show Recent Brushes").is_none());
     let presets = h.state().session.tools.presets.clone();
     for (group, _) in grouped_presets(&presets) {
         assert!(h.query_by_label(&group).is_some(), "group {group}");

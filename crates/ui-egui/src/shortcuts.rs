@@ -308,18 +308,7 @@ pub(crate) fn handle_after_document_pointer(app: &mut PhotocraftApp, ctx: &egui:
     ctx.request_repaint();
 }
 
-pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
-    crate::tool_group_memory::remember(&mut app.ui);
-    // Camera Raw is modal like Photoshop's filter dialog: no application shortcut (Save, Undo,
-    // tools) runs beneath it, and it handles its own keys (Y, U, O, S). Unlike the other dialogs
-    // below it covers the canvas, so canvas zoom keys are blocked too.
-    if app.camera_raw.is_some() || app.jpeg_options.is_some() {
-        return;
-    }
-    // An open menu owns the keyboard (arrows, ↩, Esc), like a native menu.
-    if crate::menu_nav::is_open(ctx) {
-        return;
-    }
+pub(crate) fn normalize_native_clipboard(app: &PhotocraftApp, ctx: &egui::Context) {
     // eframe's immediate native viewports bypass App::raw_input_hook. Their Copy/Cut/Paste
     // events (and image-only Paste key releases) still need the same pixel-key conversion.
     // ROOT was converted in the hook already: converting it twice duplicates image pastes.
@@ -342,6 +331,21 @@ pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
         clipboard_keys(ctx, ctx.text_edit_focused() || app.ui.text_edit.is_some(), &mut raw);
         ctx.input_mut(|i| i.events = raw.events);
     }
+}
+
+pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    crate::tool_group_memory::remember(&mut app.ui);
+    // Camera Raw is modal like Photoshop's filter dialog: no application shortcut (Save, Undo,
+    // tools) runs beneath it, and it handles its own keys (Y, U, O, S). Unlike the other dialogs
+    // below it covers the canvas, so canvas zoom keys are blocked too.
+    if app.camera_raw.is_some() || app.jpeg_options.is_some() {
+        return;
+    }
+    // An open menu owns the keyboard (arrows, ↩, Esc), like a native menu.
+    if crate::menu_nav::is_open(ctx) {
+        return;
+    }
+    normalize_native_clipboard(app, ctx);
     if crate::gradient_ui::keys(app, ctx) {
         return;
     }
@@ -451,37 +455,65 @@ pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
             return;
         }
     }
-    // Tool keys; pressing the key of the current group cycles within it. With Preferences ›
-    // Tools › Use Shift Key for Tool Switch, only ⇧+key cycles and the plain key keeps the
-    // group's current tool.
+    let tool = ctx.input_mut(|input| {
+        let (index, tool) = input.events.iter().enumerate().find_map(|(index, event)| Some((index, tool_key(app, event, focus)?)))?;
+        input.events.remove(index);
+        Some(tool)
+    });
+    if let Some(tool) = tool {
+        select_tool_key(app, &tool);
+        return;
+    }
+    crate::opacity_keys::handle(app, ctx);
+}
+
+/// Resolve the binding at its source viewport. Select or cycle at execution time so
+/// consecutive keys respect the previous selection and the last-used tool.
+#[derive(Clone)]
+pub(crate) struct ToolKey {
+    binding: String,
+    cycle_shift: bool,
+}
+
+pub(crate) fn tool_key(app: &PhotocraftApp, event: &egui::Event, focus: crate::shortcut_dispatch::Focus) -> Option<ToolKey> {
+    let egui::Event::Key { key, modifiers, pressed: true, .. } = *event else { return None };
+    if focus == crate::shortcut_dispatch::Focus::Text {
+        return None;
+    }
     let shift_switch = app.session.prefs().tools.use_shift_key_for_tool_switch;
     for t in Tool::ALL {
         let id = t.shortcut_id();
-        let binding = effective_shortcut(app, &id, default_shortcut(&id).as_deref());
-        let Some(sc) = binding.as_deref().and_then(parse) else { continue };
-        let cycle_shift = shift_switch && sc.modifiers.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, sc.logical_key));
-        if cycle_shift || ctx.input_mut(|i| i.consume_shortcut(&sc)) {
-            let group: Vec<Tool> = Tool::ALL
-                .iter()
-                .copied()
-                .filter(|x| {
-                    let id = x.shortcut_id();
-                    effective_shortcut(app, &id, default_shortcut(&id).as_deref()) == binding
-                })
-                .collect();
-            let next = match group.iter().position(|x| *x == app.ui.tool) {
-                Some(_) if shift_switch && !cycle_shift => Some(app.ui.tool),
-                Some(i) => group.get((i + 1) % group.len()).copied(),
-                None => crate::tool_group_memory::recalled(&app.ui, &group).or_else(|| group.first().copied()),
-            };
-            if let Some(tool) = next {
-                crate::tool_group_memory::select(&mut app.ui, tool);
-            }
-            return;
+        let Some(binding) = effective_shortcut(app, &id, default_shortcut(&id).as_deref()) else { continue };
+        let Some(sc) = parse(&binding) else { continue };
+        if sc.logical_key != key || !focus.allows(&sc) {
+            continue;
+        }
+        let cycle_shift = shift_switch && sc.modifiers.is_none() && modifiers.matches_logically(Modifiers::SHIFT);
+        if cycle_shift || modifiers.matches_logically(sc.modifiers) {
+            return Some(ToolKey { binding, cycle_shift });
         }
     }
-    // 1–0 set opacity, ⇧1–0 flow or fill (`opacity_keys`).
-    crate::opacity_keys::handle(app, ctx);
+    None
+}
+
+pub(crate) fn select_tool_key(app: &mut PhotocraftApp, key: &ToolKey) {
+    crate::tool_group_memory::remember(&mut app.ui);
+    let group: Vec<Tool> = Tool::ALL
+        .iter()
+        .copied()
+        .filter(|tool| {
+            let id = tool.shortcut_id();
+            app.session.prefs().shortcut(&id, default_shortcut(&id).as_deref()) == Some(key.binding.as_str())
+        })
+        .collect();
+    let next = match group.iter().position(|tool| *tool == app.ui.tool) {
+        Some(_) if app.session.prefs().tools.use_shift_key_for_tool_switch && !key.cycle_shift => Some(app.ui.tool),
+        Some(i) => group.get((i + 1) % group.len()).copied(),
+        None => crate::tool_group_memory::recalled(&app.ui, &group).or_else(|| group.first().copied()),
+    };
+    if let Some(tool) = next {
+        crate::tool_group_memory::select(&mut app.ui, tool);
+    }
 }
 
 #[cfg(test)]

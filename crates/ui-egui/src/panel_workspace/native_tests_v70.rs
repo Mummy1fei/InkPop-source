@@ -99,7 +99,7 @@ fn floating_panel_text_fields_keep_bare_custom_shortcut_as_text_v70() {
 }
 
 #[test]
-fn floating_panel_widget_navigation_and_default_tool_keys_are_not_forwarded_v70() {
+fn floating_panel_keeps_widget_navigation_and_forwards_tool_keys_v125() {
     let ctx = egui::Context::default();
     let mut app = app(SMART, Key::ArrowDown.name());
     panel_frame(&ctx, &mut app, Vec::new(), |_, ui| {
@@ -112,14 +112,14 @@ fn floating_panel_widget_navigation_and_default_tool_keys_are_not_forwarded_v70(
     assert!(!smart(&app));
     assert!(crate::shortcut_dispatch::take_log(&ctx).is_empty());
     app.session.prefs.edit(|prefs| prefs.shortcuts.clear());
-    let original_tool = app.ui.tool;
+    app.ui.tool = crate::state::Tool::Move;
     panel_frame(&ctx, &mut app, vec![press(Key::B)], |_, ui| {
         if let Some(id) = ui.ctx().memory(|memory| memory.focused()) {
             ui.ctx().memory_mut(|memory| memory.surrender_focus(id));
         }
     });
     root_frame(&ctx, &mut app);
-    assert_eq!(app.ui.tool, original_tool, "forwarding adds no single-key tool dispatch in floating panels");
+    assert_eq!(app.ui.tool, crate::state::Tool::Brush);
     assert!(crate::shortcut_dispatch::take_log(&ctx).is_empty());
 }
 
@@ -180,4 +180,54 @@ fn auxiliary_modals_block_new_and_queued_panel_shortcuts_without_later_replay_v7
         assert!(!smart(&app), "auxiliary-modal-blocked commands must not replay after it closes");
         assert!(crate::shortcut_dispatch::take_log(&ctx).is_empty());
     }
+}
+
+#[test]
+fn panel_tool_digit_bracket_and_custom_tool_execute_in_order_v125() {
+    use crate::state::Tool;
+    let ctx = egui::Context::default();
+    let mut app = app(&Tool::Eraser.shortcut_id(), "F11");
+    app.ui.tool = Tool::Move;
+    let size = app.session.tools.brush.size;
+    panel_frame(&ctx, &mut app, vec![press(Key::B), press(Key::Num4), press(Key::Num5), press(Key::CloseBracket), press(Key::F11)], |_, _| {});
+    root_frame(&ctx, &mut app);
+    assert_eq!(app.ui.tool, Tool::Eraser);
+    assert!((app.session.tools.brush.opacity - 0.45).abs() < 0.001);
+    assert!(app.session.tools.brush.size > size);
+}
+
+#[test]
+fn canvas_hover_returns_focus_only_from_an_unprotected_owned_panel_v125() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = app(SMART, "S");
+    let panel = viewport(701, 0);
+    let point = pos2(50.0, 50.0);
+    let canvas_frame = |app: &PhotocraftApp, moved: bool, panel_focused: bool| {
+        let mut raw = input(ViewportId::ROOT, if moved { vec![Event::PointerMoved(point)] } else { vec![] });
+        raw.focused = false;
+        raw.viewports.entry(ViewportId::ROOT).or_default().focused = Some(false);
+        raw.viewports.entry(panel).or_default().focused = Some(panel_focused);
+        let mut result = ctx.run_ui(raw, |ui| {
+            let response = ui.interact(ui.max_rect(), Id::new("canvas-v125"), Sense::click_and_drag());
+            return_focus_on_canvas_hover(app, &response);
+        });
+        result.textures_delta.clear();
+        result.viewport_output[&ViewportId::ROOT].commands.contains(&ViewportCommand::Focus)
+    };
+    canvas_frame(&app, false, false);
+    panel_frame(&ctx, &mut app, vec![], |_, _| {});
+    assert!(!canvas_frame(&app, false, true), "repainting alone cannot return focus");
+    assert!(!canvas_frame(&app, true, false), "an unfocused donor cannot raise InkPop");
+    let foreground = Id::new("photocraft-native-app-active");
+    ctx.data_mut(|data| data.insert_temp(foreground, false));
+    assert!(!canvas_frame(&app, true, true), "another foreground application keeps its keyboard");
+    ctx.data_mut(|data| data.insert_temp(foreground, true));
+    assert!(canvas_frame(&app, true, true), "moving onto the canvas hands back all subsequent keys");
+    assert!(!canvas_frame(&app, true, true), "a single handoff cannot replay");
+    let mut name = String::new();
+    panel_frame(&ctx, &mut app, vec![], |_, ui| {
+        ui.add(egui::TextEdit::singleline(&mut name)).request_focus();
+    });
+    assert!(!canvas_frame(&app, true, true), "a panel editing text keeps its focus");
 }

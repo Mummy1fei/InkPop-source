@@ -25,6 +25,8 @@ pub struct Container {
     pub size: [f32; 2],
     pub height: f32,
     pub collapsed: bool,
+    /// Minimize the floating host without changing individual cards.
+    pub minimized: bool,
     pub closed: bool,
     /// Studio's default Properties card is shown only for adjustment/fill layers.
     pub auto_properties: bool,
@@ -41,9 +43,15 @@ impl Default for Container {
             size: [360.0, 500.0],
             height: 250.0,
             collapsed: false,
+            minimized: false,
             closed: false,
             auto_properties: false,
         }
+    }
+}
+impl Container {
+    fn favorites_only(&self) -> bool {
+        matches!(self.tabs.as_slice(), [Tab { group: Group::BrushFavorites, .. }])
     }
 }
 #[derive(Clone, Debug)]
@@ -172,7 +180,7 @@ pub fn migrate(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 Group::Navigator => app.ui.dock_tabs.navigator,
                 Group::Character => app.ui.dock_tabs.character,
                 Group::Properties => app.ui.dock_tabs.properties,
-                Group::ToolPresets => 0,
+                Group::ToolPresets | Group::BrushFavorites => 0,
             };
             let legacy_id = match group {
                 Group::Brush => egui::Id::new("brush-settings"),
@@ -199,6 +207,9 @@ pub fn float_group(app: &mut PhotocraftApp, ctx: &egui::Context, group: Group) {
     migrate(app, ctx);
     if let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.tabs.iter().any(|t| t.group == group)) {
         c.floating = true;
+        if c.favorites_only() {
+            c.collapsed = true;
+        }
         c.stack = None;
         c.auto_properties = false;
     }
@@ -335,8 +346,17 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, c: &Container) {
             if ui.button(if c.floating { tl!("Dock Panel") } else { tl!("Float Panel") }).clicked() {
                 if let Some(current) = app.ui.dock.containers.iter_mut().find(|v| v.id == c.id) {
                     current.floating = !current.floating;
+                    if current.favorites_only() {
+                        current.collapsed = current.floating;
+                    }
                     current.stack = None;
                     current.auto_properties = false;
+                }
+                ui.close();
+            }
+            if c.floating && c.favorites_only() && ui.button(tl!("Collapse Panel Group")).clicked() {
+                if let Some(current) = app.ui.dock.containers.iter_mut().find(|v| v.id == c.id) {
+                    current.collapsed = true;
                 }
                 ui.close();
             }
@@ -470,11 +490,80 @@ fn stack_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, members: &[Container])
     }
 }
 
-/// A collapsed floating group retracts to its rail icon, rather than leaving an empty
-/// full-size native frame. Other expanded members of a stack can keep that host alive.
+/// Standalone favorites used the collapsed card flag in earlier workspaces.
+fn compact_host(app: &PhotocraftApp, root: &Container) -> bool {
+    root.floating
+        && root.stack.is_none()
+        && (root.minimized
+            || (root.collapsed
+                && !root.closed
+                && root.favorites_only()
+                && app.ui.panels.brush_favorites
+                && !app.ui.dock.containers.iter().any(|c| c.stack == Some(root.id))))
+}
+
 pub(super) fn floating_host_visible(app: &PhotocraftApp, root: u64) -> bool {
     app.ui.dock.containers.iter().any(|c| c.id == root && c.floating && c.stack.is_none())
-        && app.ui.dock.containers.iter().any(|c| (c.id == root || c.stack == Some(root)) && !c.collapsed && !visible(app, c).is_empty())
+        && app.ui.dock.containers.iter().any(|c| {
+            (c.id == root || c.stack == Some(root))
+                && (!c.collapsed || (c.id == root && c.favorites_only() && compact_host(app, c)))
+                && !visible(app, c).is_empty()
+        })
+}
+
+const PANEL_ICON_SIZE: f32 = 40.0;
+
+fn paint_panel_icon(ui: &egui::Ui, response: &egui::Response, icon: &str, title: &str) {
+    let t = Tokens::get(ui.ctx());
+    let rect = response.rect.shrink(1.0);
+    ui.painter().rect_filled(rect, t.radius_sm, t.card);
+    ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.card_border), egui::StrokeKind::Inside);
+    let tint = crate::icons::button_chrome(ui, rect, false, response.hovered());
+    crate::icons::paint(ui, rect, icon, 21.0, tint);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    response.clone().on_hover_text(title);
+}
+
+fn embedded_icon(ctx: &egui::Context, root: &Container, epoch: u64, locked: bool, icon: &str, title: &str) -> (bool, Option<egui::Pos2>) {
+    let pos = pos2(root.position[0], root.position[1]);
+    let id = egui::Id::new(("floating-panel-icon", root.id, epoch));
+    egui::Area::new(id)
+        .fixed_pos(pos)
+        .default_size(egui::Vec2::splat(PANEL_ICON_SIZE))
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (_, response) = ui.allocate_exact_size(egui::Vec2::splat(PANEL_ICON_SIZE), Sense::click_and_drag());
+            paint_panel_icon(ui, &response, icon, title);
+            let target = (response.dragged() && !locked).then(|| {
+                let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or(response.rect.center());
+                let offset = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("offset"), || origin - response.rect.min));
+                response.interact_pointer_pos().unwrap_or(origin) - offset
+            });
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                ctx.data_mut(|d| d.remove::<egui::Vec2>(id.with("offset")));
+            }
+            (response.clicked(), target)
+        })
+        .inner
+}
+
+fn restore_host(app: &mut PhotocraftApp, root: u64) {
+    if let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.id == root) {
+        if !c.minimized && c.favorites_only() {
+            c.collapsed = false;
+        }
+        c.minimized = false;
+    }
+}
+
+fn embedded_minimize_requested(ctx: &egui::Context, window: egui::Id) -> bool {
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, window.with("collapsing"), true);
+    if state.is_open() {
+        return false;
+    }
+    state.set_open(true);
+    state.store(ctx);
+    true
 }
 
 pub fn floating(app: &mut PhotocraftApp, ctx: &egui::Context) {
@@ -483,7 +572,8 @@ pub fn floating(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
     let roots: Vec<Container> =
         app.ui.dock.containers.iter().filter(|c| c.floating && c.stack.is_none() && floating_host_visible(app, c.id)).cloned().collect();
-    native::cleanup(ctx, &roots, app.ui.shell.layout_epoch, app.frame);
+    let hosts = if ctx.embed_viewports() { vec![] } else { roots.iter().map(|c| native::host_id(app, c)).collect() };
+    native::cleanup(ctx, &hosts, app.frame);
     for root in roots {
         let members: Vec<Container> = app
             .ui
@@ -495,12 +585,29 @@ pub fn floating(app: &mut PhotocraftApp, ctx: &egui::Context) {
             .cloned()
             .collect();
         let title_member = members.iter().find(|c| c.id == root.id).or_else(|| members.first()).unwrap_or(&root);
-        let title = visible(app, title_member)
-            .get(title_member.selected)
-            .or_else(|| title_member.tabs.first())
-            .and_then(|t| t.group.tabs(Tokens::get(ctx).pro).get(t.index))
-            .copied()
-            .unwrap_or("Panel");
+        let available = visible(app, title_member);
+        let tab = available.get(title_member.selected.min(available.len().saturating_sub(1))).or_else(|| title_member.tabs.first());
+        let title = tab.and_then(|t| t.group.tabs(Tokens::get(ctx).pro).get(t.index)).copied().unwrap_or("Panel");
+        if compact_host(app, &root) {
+            let icon = tab.map_or("panel-right", |t| t.group.icon());
+            if ctx.embed_viewports() {
+                let (clicked, position) = embedded_icon(ctx, &root, app.ui.shell.layout_epoch, app.session.prefs().workspace_locked, icon, tl!(title));
+                if let Some(position) = position {
+                    if let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.id == root.id) {
+                        c.position = [position.x, position.y];
+                    }
+                    egui::DragAndDrop::set_payload(ctx, Payload { container: root.id, tab: None });
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("panel-drag-whole-stack"), root.id));
+                }
+                if clicked {
+                    restore_host(app, root.id);
+                    ctx.request_repaint();
+                }
+            } else {
+                native::show_panel_icon(app, ctx, &root, icon, tl!(title));
+            }
+            continue;
+        }
         if !ctx.embed_viewports() {
             native::show(app, ctx, &root, &members, title);
             continue;
@@ -524,7 +631,12 @@ pub fn floating(app: &mut PhotocraftApp, ctx: &egui::Context) {
             let rect = response.response.rect;
             if let Some(current) = app.ui.dock.containers.iter_mut().find(|v| v.id == root.id) {
                 current.position = [rect.left(), rect.top()];
-                current.size = [rect.width(), rect.height()];
+                if embedded_minimize_requested(ctx, window_id) {
+                    current.minimized = true;
+                    ctx.request_repaint();
+                } else {
+                    current.size = [rect.width(), rect.height()];
+                }
             }
             // Floating stacks move only from the native title; docked tabs may tear off.
             let titlebar = ctx.read_response(window_id.with("__title_click")).map_or(Rect::NOTHING, |r| r.rect);
@@ -594,10 +706,22 @@ fn finish_drag(app: &mut PhotocraftApp, ctx: &egui::Context, released: bool, roo
             }
         }
         if destination.is_none() && on_rail {
-            let id = if payload.tab.is_some() { app.ui.dock.containers.iter().map(|c| c.id).max().unwrap_or(payload.container) } else { payload.container };
+            let id = app
+                .ui
+                .dock
+                .containers
+                .iter()
+                .find(|c| c.id == payload.container && payload.tab.is_none() && c.floating)
+                .map(|c| c.id)
+                .or_else(|| app.ui.dock.containers.iter().map(|c| c.id).max())
+                .unwrap_or(payload.container);
             for c in &mut app.ui.dock.containers {
                 if c.id == id || c.stack == Some(id) {
                     c.floating = false;
+                    c.minimized = false;
+                    if c.favorites_only() {
+                        c.collapsed = false;
+                    }
                     c.stack = None;
                 }
             }
@@ -640,7 +764,10 @@ pub fn drop_panel(containers: &mut Vec<Container>, payload: &Payload, target: Op
         return;
     }
     let new_id = containers.iter().map(|c| c.id).max().unwrap_or(7).saturating_add(1);
-    let mut moved = Container { id: new_id, tabs, floating: true, position, stack: None, selected: 0, closed: false, ..original };
+    let mut moved = Container { id: new_id, tabs, floating: true, position, stack: None, selected: 0, closed: false, minimized: false, ..original };
+    if target.is_none() && moved.favorites_only() {
+        moved.collapsed = true;
+    }
     let target_index = target.and_then(|(id, _)| containers.iter().position(|c| c.id == id));
     if let (Some(index), Some((_, edge))) = (target_index, target) {
         if edge == 0 {
@@ -698,6 +825,96 @@ fn root_layout_suspended(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn favorites_tear_off_to_an_icon_then_expand_and_retract_at_the_same_position() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        let group = Group::BrushFavorites;
+        let tab = Tab { group, index: 0 };
+        app.ui.dock.containers = vec![Container { id: 31, tabs: vec![Tab { group: Group::Layers, index: 0 }], ..Default::default() }];
+        crate::dock::reveal(&mut app, group);
+        let source = &app.ui.dock.containers[0];
+        assert_eq!(source.tabs, vec![tab]);
+        let size = source.size;
+        let payload = Payload { container: source.id, tab: None };
+        drop_panel(&mut app.ui.dock.containers, &payload, None, [120., 140.]);
+        let detached = app.ui.dock.containers.iter().find(|c| c.tabs.contains(&tab)).unwrap();
+        assert!(compact_host(&app, detached));
+        let id = detached.id;
+        let saved = serde_json::to_value(&app.ui.dock).unwrap();
+        app.ui.dock = serde_json::from_value(saved).unwrap();
+        let icon = native::active_viewport(&app, id).unwrap();
+        crate::dock::rail_click(&mut app, group, false);
+        let expanded = native::active_viewport(&app, id).unwrap();
+        assert_ne!(icon, expanded);
+        let detached = app.ui.dock.containers.iter().find(|c| c.id == id).unwrap();
+        assert!(detached.floating && !detached.collapsed);
+        assert_eq!((detached.position, detached.size), ([120., 140.], size));
+        crate::dock::rail_click(&mut app, group, false);
+        assert_eq!(native::active_viewport(&app, id), Some(icon));
+        close_containers(&mut app, &[id]);
+        assert_eq!(native::active_viewport(&app, id), None);
+    }
+
+    #[test]
+    fn minimized_stack_restores_tabs_card_state_and_expanded_size_v124() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        app.ui.panels.layers = true;
+        app.ui.panels.color = true;
+        let root = Container {
+            id: 90,
+            floating: true,
+            minimized: true,
+            selected: 1,
+            position: [210., 120.],
+            size: [381., 452.],
+            tabs: vec![Tab { group: Group::Layers, index: 0 }, Tab { group: Group::Layers, index: 2 }],
+            ..Default::default()
+        };
+        let member =
+            Container { id: 91, stack: Some(90), floating: true, collapsed: true, tabs: vec![Tab { group: Group::Color, index: 1 }], ..Default::default() };
+        app.ui.dock.containers = vec![root.clone(), member.clone()];
+        let json = serde_json::to_value(&app.ui.dock).unwrap();
+        app.ui.dock = serde_json::from_value(json).unwrap();
+        let icon = native::active_viewport(&app, 91).unwrap();
+        assert!(!crate::dock::rail_active(&app, Group::Layers, false));
+        restore_host(&mut app, root.id);
+        assert_ne!(native::active_viewport(&app, 91), Some(icon));
+        assert_eq!(app.ui.dock.containers[0], Container { minimized: false, ..root });
+        assert_eq!(app.ui.dock.containers[1], member);
+        app.ui.dock.containers[0].minimized = true;
+        crate::dock::rail_click(&mut app, Group::Color, false);
+        assert!(!app.ui.dock.containers[0].minimized);
+        assert!(!app.ui.dock.containers[1].collapsed);
+    }
+
+    #[test]
+    fn clicking_embedded_favorites_icon_opens_the_floating_list() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        app.ui.panels.brush_favorites = true;
+        app.ui.dock.containers =
+            vec![Container { id: 91, tabs: vec![Tab { group: Group::BrushFavorites, index: 0 }], floating: true, collapsed: true, ..Default::default() }];
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(900., 700.)).build_ui_state(
+            |ui, app: &mut PhotocraftApp| {
+                let ctx = ui.ctx().clone();
+                if !ctx.fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    return;
+                }
+                app.frame += 1;
+                egui::CentralPanel::default().show(ui, |_| {});
+                floating(app, &ctx);
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(4);
+        let label = crate::i18n::tr(crate::i18n::current(), "Brush Favorites");
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        let panel = &h.state().ui.dock.containers[0];
+        assert!(panel.floating && !panel.collapsed);
+    }
+
     #[test]
     fn adjustment_grid_and_mixed_layers_thumbnail_keep_the_properties_tab_requested_by_the_body() {
         use egui_kittest::kittest::Queryable;

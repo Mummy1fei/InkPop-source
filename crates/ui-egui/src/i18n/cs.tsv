@@ -702,6 +702,10 @@
 	Swatches	Vzorník
 	Timeline	Časová osa
 	Tool Presets	Přednastavení nástrojů
+	Brush Favorites	Oblíbené štětce
+	Add to Brush Favorites	Přidat do oblíbených štětců
+	Remove from Brush Favorites	Odebrat z oblíbených štětců
+	Click the star beside a preset in Tool Presets to add it here.	V panelu Přednastavení nástrojů klikněte na hvězdičku vedle přednastavení a přidejte je do oblíbených.
 	Tools	Nástroje
 	About PhotoCraft	O aplikaci PhotoCraft
 	PhotoCraft Website	Web PhotoCraft
@@ -2456,3 +2460,66 @@ cameraRaw	Color	Barvy
 	Precise (CPU)	Přesné (CPU)
 	Subject Recognition Quality	Kvalita rozpoznávání objektu
 	Fast	Rychlé
+
+# Brush picker and library menus
+	Brush picker options	Možnosti výběru štětců
+	New Brush Preset…	Nové přednastavení štětce…
+	New Brush Group…	Nová skupina štětců…
+	Append Default Brushes	Přidat výchozí štětce
+	Export Selected Brushes…	Exportovat vybrané štětce…
+	Brush Name	Název štětce
+	Brush Stroke	Tah štětce
+	Brush Tip	Hrot štětce
+	Show Additional Preset Information	Zobrazit další informace o přednastavení
+	Show Search Bar	Zobrazit vyhledávací pole
+	Show Recent Brushes	Zobrazit poslední štětce
+	Recent Brushes	Poslední štětce
+	Convert Legacy Tool Presets	Převést starší přednastavení nástrojů
+	Legacy Brushes…	Starší štětce…
+
+	Brush Group	Skupina štětců
+	New Brush Group	Nová skupina štětců
+	Convert Tool Presets to Brushes	Převést přednastavení nástrojů na štětce
+	Brush file exceeds 128 MiB.	Soubor štětců je větší než 128 MiB.
+	Choose a Photoshop .abr brush file.	Vyberte soubor štětců Photoshopu (.abr).
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	Vyberte soubor štětců InkPop (.inkbrushes) nebo Photoshopu (.abr).
+	Save brushes with the .inkbrushes extension.	Uložte štětce s příponou .inkbrushes.
+
+	Ungrouped	Bez skupiny
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ Vytvořit novou masku
+	Color Range	Rozsah barev
+	Luminance Range	Rozsah jasu
+	Mask Color Range	Rozsah barev
+	Automatic Selection	Automatický výběr
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	Rychlý režim upřednostňuje rychlost. Přesný režim na CPU zpřesňuje okraje objektu.
+	Waiting for cancellation…	Rušení…
+	Selecting…	Probíhá výběr…
+	Cancel Selection	Zrušit výběr
+	Choose a mask to start a local adjustment.	Pro místní úpravu zvolte masku.
+	Drag on the preview to place {mask}.	Přetažením v náhledu umístíte {mask}.
+	Cancel Drawing	Zrušit kreslení
+	Edit Mask	Upravit masku
+	Mask Overlay	Překrytí masky
+	{mask} (base)	{mask} (základ)
+	Local Adjustments	Místní úpravy
+	Invert Mask	Invertovat masku
+
+# Brush picker and library menus
+	Intersection component	Průniková část
+	Subtract component	Odečíst část
+	Finish Drawing	Dokončit kreslení
+	Position and Shape	Poloha a tvar
+	Center X	Střed X
+	Center Y	Střed Y
+	Horizontal Radius	Vodorovný poloměr
+	Vertical Radius	Svislý poloměr
+	Lower Limit	Dolní mez
+	Upper Limit	Horní mez
+	Click the image to sample a color.	Kliknutím do obrázku naberete barvu.
+	Refine this selection by adding or subtracting a component.	Výběr zpřesníte přidáním nebo odebráním části.
+	Drag out from the center to draw an ellipse.	Tažením ze středu ven nakreslíte elipsu.
+	Drag the center to move, the edge to resize, or just outside to rotate.	Tažením za střed posunete, za okraj změníte velikost a těsně mimo okraj otočíte.
+	Drag in the direction of the gradient.	Táhněte ve směru přechodu.
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	Tažením za koncový bod přechod upravíte, za střed jej posunete.

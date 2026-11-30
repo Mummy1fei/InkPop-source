@@ -18,6 +18,7 @@ pub fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "a selected preset no longer exists; refresh the list"));
     }
     if kind == "brushes" {
+        crate::brush_preset_cmds::forget_recent(s, |name| names.contains(name));
         s.tools.presets.retain(|p| !names.contains(&p.name));
         s.brush_presets_changed();
     } else {

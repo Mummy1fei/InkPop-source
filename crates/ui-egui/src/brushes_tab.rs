@@ -11,7 +11,9 @@ use egui::{Color32, RichText, Sense, Stroke, pos2, vec2};
 use photocraft_engine::paint::{BrushPreset, MAX_BRUSH_SIZE};
 use serde_json::json;
 
-use crate::brush_panel::{BrushesView, Renaming, UNGROUPED, commit_gesture, full_uv, grouped_presets, is_current, run_or_status};
+use crate::brush_library_actions::Action as LibraryAction;
+use crate::brush_panel::{BrushesView, Renaming, UNGROUPED, commit_gesture, full_uv, is_current, run_or_status};
+use crate::brush_picker::Pick;
 use crate::brush_preview;
 use crate::theme::{self, Tokens};
 use crate::{PhotocraftApp, icons, widgets};
@@ -33,6 +35,36 @@ pub enum Action {
     Rename(Renaming),
     Delete(String),
     DeleteGroup(String),
+}
+
+/// Group by the stored key; the localized display name is not an identifier.
+pub(crate) fn group_members<'a>(presets: &'a [BrushPreset], empty: &'a [String]) -> Vec<(&'a str, Vec<usize>)> {
+    let mut slots = std::collections::HashMap::new();
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, preset) in presets.iter().enumerate() {
+        let key = preset.group.as_str();
+        let index = *slots.entry(key).or_insert_with(|| {
+            groups.push((key, Vec::new()));
+            groups.len() - 1
+        });
+        groups[index].1.push(i);
+    }
+    groups.extend(empty.iter().map(|g| (g.as_str(), Vec::new())));
+    groups
+}
+
+pub(crate) fn group_labels(key: &str, named_my_brushes: bool) -> (&str, &str) {
+    match (key.is_empty(), named_my_brushes) {
+        (true, true) => (tl!("Ungrouped"), ""),
+        (true, false) => (tl!(UNGROUPED), UNGROUPED),
+        (false, _) => (key, key),
+    }
+}
+
+#[derive(Default)]
+struct PanelResponse {
+    actions: Vec<Action>,
+    menu: Option<Pick>,
 }
 
 /// The group key (`BrushPreset::group`) behind a panel label: ungrouped presets show as
@@ -99,7 +131,7 @@ fn second_half(ui: &egui::Ui, r: egui::Rect, grid: bool) -> bool {
 }
 
 /// Drag, drop and context menu of one preset cell or row.
-fn preset_interactions(ui: &egui::Ui, resp: &egui::Response, r: egui::Rect, p: &BrushPreset, presets: &[BrushPreset], grid: bool, acts: &mut Vec<Action>) {
+fn preset_interactions(ui: &egui::Ui, resp: &egui::Response, r: egui::Rect, p: &BrushPreset, presets: &[BrushPreset], grid: bool, out: &mut PanelResponse) {
     let t = Tokens::get(ui.ctx());
     resp.dnd_set_drag_payload(BrushDrag::Preset(p.name.clone()));
     if let Some(d) = resp.dnd_hover_payload::<BrushDrag>()
@@ -112,29 +144,20 @@ fn preset_interactions(ui: &egui::Ui, resp: &egui::Response, r: egui::Rect, p: &
         && *n != p.name
         && let Some((group, index)) = drop_target(presets, n, &p.name, second_half(ui, r, grid))
     {
-        acts.push(Action::Move { name: n.clone(), group, index: Some(index) });
+        out.actions.push(Action::Move { name: n.clone(), group, index: Some(index) });
     }
     if resp.clicked() {
-        acts.push(Action::Select(p.name.clone()));
+        out.actions.push(Action::Select(p.name.clone()));
     }
-    resp.context_menu(|ui| {
-        if ui.button(tl!("Rename Brush…")).clicked() {
-            acts.push(Action::Rename(Renaming { group: false, name: p.name.clone(), text: String::new() }));
-            ui.close();
-        }
-        if ui.button(tl!("Delete Brush")).clicked() {
-            acts.push(Action::Delete(p.name.clone()));
-            ui.close();
-        }
-    });
+    resp.context_menu(|ui| widgets::menu_scroll(ui, |ui| crate::brush_picker::menus::preset(ui, p, &mut out.menu)));
 }
 
-fn list_row(ui: &mut egui::Ui, p: &BrushPreset, current: bool, presets: &[BrushPreset], acts: &mut Vec<Action>) {
+fn list_row(ui: &mut egui::Ui, p: &BrushPreset, current: bool, presets: &[BrushPreset], out: &mut PanelResponse) {
     let resp = crate::brush_picker::stroke_card(ui, p, current, ui.available_width(), Sense::click_and_drag());
-    preset_interactions(ui, &resp, resp.rect, p, presets, true, acts);
+    preset_interactions(ui, &resp, resp.rect, p, presets, true, out);
 }
 
-fn grid_cell(ui: &mut egui::Ui, p: &BrushPreset, current: bool, presets: &[BrushPreset], acts: &mut Vec<Action>) {
+fn grid_cell(ui: &mut egui::Ui, p: &BrushPreset, current: bool, presets: &[BrushPreset], out: &mut PanelResponse) {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(52.0, 58.0), Sense::click_and_drag());
     if !ui.is_rect_visible(r) {
@@ -157,13 +180,14 @@ fn grid_cell(ui: &mut egui::Ui, p: &BrushPreset, current: bool, presets: &[Brush
         egui::FontId::proportional(9.5),
         t.text_dim,
     );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, current, &p.name));
     let resp = resp.on_hover_text(&p.name);
-    preset_interactions(ui, &resp, r, p, presets, true, acts);
+    preset_interactions(ui, &resp, r, p, presets, true, out);
 }
 
 /// A group's header: chevron, folder, name, count. Click toggles; drag reorders groups; a
 /// preset dropped here moves to the end of the group.
-fn group_header(ui: &mut egui::Ui, label: &str, key: &str, open: bool, count: usize, acts: &mut Vec<Action>) {
+fn group_header(ui: &mut egui::Ui, label: &str, key: &str, open: bool, count: usize, collapse_key: &str, out: &mut PanelResponse) {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click_and_drag());
     if resp.hovered() {
@@ -186,6 +210,7 @@ fn group_header(ui: &mut egui::Ui, label: &str, key: &str, open: bool, count: us
     );
     ui.painter().text(pos2(x + 40.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::semibold(12.0), t.text);
     ui.painter().text(pos2(r.right() - 8.0, r.center().y), egui::Align2::RIGHT_CENTER, count.to_string(), theme::medium(11.0), t.text_faint);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, label));
     resp.dnd_set_drag_payload(BrushDrag::Group(key.to_string()));
     if let Some(d) = resp.dnd_hover_payload::<BrushDrag>() {
         match &*d {
@@ -198,24 +223,15 @@ fn group_header(ui: &mut egui::Ui, label: &str, key: &str, open: bool, count: us
     }
     if let Some(d) = resp.dnd_release_payload::<BrushDrag>() {
         match &*d {
-            BrushDrag::Group(g) if g != key => acts.push(Action::MoveGroup { group: g.clone(), before: Some(key.to_string()) }),
-            BrushDrag::Preset(n) => acts.push(Action::Move { name: n.clone(), group: key.to_string(), index: None }),
+            BrushDrag::Group(g) if g != key => out.actions.push(Action::MoveGroup { group: g.clone(), before: Some(key.to_string()) }),
+            BrushDrag::Preset(n) => out.actions.push(Action::Move { name: n.clone(), group: key.to_string(), index: None }),
             _ => {}
         }
     }
     if resp.clicked() {
-        acts.push(Action::ToggleGroup(label.to_string()));
+        out.actions.push(Action::ToggleGroup(collapse_key.to_string()));
     }
-    resp.context_menu(|ui| {
-        if ui.button(tl!("Rename Group…")).clicked() {
-            acts.push(Action::Rename(Renaming { group: true, name: key.to_string(), text: String::new() }));
-            ui.close();
-        }
-        if ui.button(tl!("Delete Group")).clicked() {
-            acts.push(Action::DeleteGroup(key.to_string()));
-            ui.close();
-        }
-    });
+    resp.context_menu(|ui| widgets::menu_scroll(ui, |ui| crate::brush_picker::menus::group(ui, key, count > 0, &mut out.menu)));
 }
 
 /// The rename bar shown while a preset or group is being renamed. Enter or OK renames, Escape or
@@ -223,9 +239,6 @@ fn group_header(ui: &mut egui::Ui, label: &str, key: &str, open: bool, count: us
 fn rename_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
     let Some(r) = app.ui.brushes_panel.renaming.as_mut() else { return };
     let t = Tokens::get(ui.ctx());
-    if r.text.is_empty() {
-        r.text = r.name.clone();
-    }
     let mut cancel = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new(if r.group { tl!("Group name") } else { tl!("Brush name") }).color(t.text_dim));
@@ -323,12 +336,14 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(6.0);
-    let mut acts = Vec::new();
-    rename_bar(app, ui, &mut acts);
+    let mut out = PanelResponse::default();
+    rename_bar(app, ui, &mut out.actions);
     let filter = app.ui.brushes_panel.filter.trim().to_lowercase();
     let grid = app.ui.brushes_panel.view == BrushesView::Grid;
     let presets = &app.session.tools.presets;
-    let groups = grouped_presets(presets);
+    let empty = crate::brush_library_actions::empty_groups(app);
+    let groups = group_members(presets, &empty);
+    let named_my_brushes = groups.iter().any(|(key, _)| *key == UNGROUPED);
     let current = current_presets(app, ui.ctx());
     let collapsed = &app.ui.brushes_panel.collapsed;
     // Include the footer buttons, separator and layout spacing so the list
@@ -336,15 +351,15 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let list_height = (ui.available_height() - 52.0).max(40.0);
     egui::ScrollArea::vertical().id_salt("brush-presets").max_height(list_height).auto_shrink([false, false]).show_palette(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
-        for (label, items) in groups {
+        for (key, items) in groups {
             let items: Vec<usize> =
                 items.into_iter().filter(|i| filter.is_empty() || presets.get(*i).is_some_and(|p| p.name.to_lowercase().contains(&filter))).collect();
-            if items.is_empty() {
+            if items.is_empty() && !filter.is_empty() {
                 continue;
             }
-            let key = group_key(presets, &label);
-            let open = !filter.is_empty() || !collapsed.contains(&label);
-            group_header(ui, &label, &key, open, items.len(), &mut acts);
+            let (label, collapse_key) = group_labels(key, named_my_brushes);
+            let open = !filter.is_empty() || !collapsed.iter().any(|g| g == collapse_key);
+            group_header(ui, label, key, open, items.len(), collapse_key, &mut out);
             if !open {
                 continue;
             }
@@ -354,7 +369,7 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     ui.add_space(20.0);
                     for i in items {
                         if let Some(p) = presets.get(i) {
-                            grid_cell(ui, p, current.get(i).copied().unwrap_or(false), presets, &mut acts);
+                            grid_cell(ui, p, current.get(i).copied().unwrap_or(false), presets, &mut out);
                         }
                     }
                 });
@@ -367,7 +382,7 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         for i in row {
                             if let Some(p) = presets.get(*i) {
                                 ui.allocate_ui(vec2(width, crate::brush_picker::STROKE_CARD_HEIGHT), |ui| {
-                                    list_row(ui, p, current.get(*i).copied().unwrap_or(false), presets, &mut acts);
+                                    list_row(ui, p, current.get(*i).copied().unwrap_or(false), presets, &mut out);
                                 });
                             }
                         }
@@ -399,7 +414,16 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             },
         );
     }
-    apply(app, acts);
+    apply(app, out.actions);
+    match out.menu {
+        Some(Pick::Manage(LibraryAction::RenamePreset(name))) => {
+            app.ui.brushes_panel.renaming = Some(Renaming { group: false, text: name.clone(), name });
+        }
+        Some(Pick::Manage(LibraryAction::RenameGroup(name))) => {
+            app.ui.brushes_panel.renaming = Some(Renaming { group: true, text: name.clone(), name });
+        }
+        action => crate::brush_picker::apply(app, ui.ctx(), action),
+    }
     ui.add_space(4.0);
     widgets::hairline(ui);
     ui.add_space(4.0);

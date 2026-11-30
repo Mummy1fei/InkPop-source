@@ -373,9 +373,9 @@ fn validate_layout(layout: &Value) -> Result<(), String> {
     if dock.width.is_some_and(|w| !w.is_finite() || !(250.0..=520.0).contains(&w)) {
         return Err("workspace dock width must be 250–520".into());
     }
-    if dock.order.len() > 8
-        || dock.floating.len() > 8
-        || dock.collapsed.len() > 8
+    if dock.order.len() > crate::dock::Group::ALL.len()
+        || dock.floating.len() > crate::dock::Group::ALL.len()
+        || dock.collapsed.len() > crate::dock::Group::ALL.len()
         || dock.containers.len() > 32
         || dock.heights.values().any(|h| !h.is_finite() || !(36.0..=4000.0).contains(h))
     {
@@ -944,7 +944,7 @@ mod tests {
         let before = app.ui.dock.clone();
         let result = menu(&mut app, &ctx, "window.workspace.export", &json!({"dataOnly":true})).unwrap().unwrap();
         assert_eq!(app.ui.dock, before);
-        assert_eq!(result["layout"]["dock"]["containers"].as_array().unwrap().len(), 8);
+        assert_eq!(result["layout"]["dock"]["containers"].as_array().unwrap().len(), crate::dock::Group::ALL.len());
     }
 
     #[test]

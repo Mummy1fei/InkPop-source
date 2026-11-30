@@ -12,6 +12,7 @@ const ROLES: &str = "photocraft-native-window-roles";
 const HOSTS: &str = "photocraft-native-panel-hosts";
 const AUX_HOSTS: &str = "photocraft-native-auxiliary-hosts";
 const FOCUS_REQUESTS: &str = "photocraft-native-panel-focus-requests";
+const FOCUS_DONOR: &str = "native-panel-canvas-focus-donor";
 const SHORTCUTS: &str = "photocraft-native-panel-pending-shortcuts";
 const FRAME_GUTTER: f32 = 6.0;
 pub(crate) const PANEL_MIN_SIZE: Vec2 = vec2(250.0, 180.0);
@@ -21,11 +22,20 @@ fn viewport(container: u64, epoch: u64) -> ViewportId {
     ViewportId::from_hash_of(("native-panel-container", container, epoch))
 }
 
+fn icon_viewport(container: u64, epoch: u64) -> ViewportId {
+    ViewportId::from_hash_of(("native-panel-icon", container, epoch))
+}
+
+pub(super) fn host_id(app: &PhotocraftApp, root: &Container) -> ViewportId {
+    if super::compact_host(app, root) { icon_viewport(root.id, app.ui.shell.layout_epoch) } else { viewport(root.id, app.ui.shell.layout_epoch) }
+}
+
 /// Resolve a currently displayed panel stack for screenshots without opening or restoring it.
 pub(crate) fn active_viewport(app: &PhotocraftApp, container: u64) -> Option<ViewportId> {
     let c = app.ui.dock.containers.iter().find(|c| c.id == container)?;
     let root = c.stack.unwrap_or(c.id);
-    super::floating_host_visible(app, root).then(|| viewport(root, app.ui.shell.layout_epoch))
+    let host = app.ui.dock.containers.iter().find(|c| c.id == root)?;
+    super::floating_host_visible(app, root).then(|| host_id(app, host))
 }
 
 /// Explicit editor requests may raise a restored panel once; ordinary rendering must not.
@@ -96,17 +106,16 @@ fn set_role(ctx: &egui::Context, viewport: ViewportId, role: Option<u8>) {
     });
 }
 
-pub(super) fn cleanup(ctx: &egui::Context, roots: &[Container], epoch: u64, frame: u64) {
+pub(super) fn cleanup(ctx: &egui::Context, next: &[ViewportId], frame: u64) {
     let old = ctx.data(|d| d.get_temp::<Vec<ViewportId>>(Id::new(HOSTS))).unwrap_or_default();
-    let next: Vec<_> = if ctx.embed_viewports() { vec![] } else { roots.iter().map(|c| viewport(c.id, epoch)).collect() };
     for id in old.into_iter().filter(|id| !next.contains(id)) {
         set_role(ctx, id, None);
         ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
         ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
     }
-    ctx.data_mut(|d| d.insert_temp(Id::new(HOSTS), next));
+    ctx.data_mut(|d| d.insert_temp(Id::new(HOSTS), next.to_vec()));
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<HashMap<ViewportId, ()>>(Id::new(FOCUS_REQUESTS)).retain(|id, _| roots.iter().any(|root| viewport(root.id, epoch) == *id));
+        d.get_temp_mut_or_default::<HashMap<ViewportId, ()>>(Id::new(FOCUS_REQUESTS)).retain(|id, _| next.contains(id));
     });
     // Auxiliary windows have independent open flags. A window omitted by its owner disappears
     // from eframe immediately; retire its bookkeeping on the next root pass as well.
@@ -167,21 +176,32 @@ struct Drag {
     contact: Option<(egui::TouchDeviceId, egui::TouchId)>,
     native: bool,
     start_outer: Pos2,
+    moved: bool,
     last: Pos2,
 }
 
 fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect: Rect, dockable: bool) {
+    let _ = draggable_surface(app, ui, root, rect, dockable, false);
+}
+
+struct SurfaceDrag {
+    response: egui::Response,
+    tapped: bool,
+    moved_to: Option<Pos2>,
+}
+
+fn draggable_surface(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect: Rect, dockable: bool, compact: bool) -> SurfaceDrag {
     let ctx = ui.ctx().clone();
     // Context accessors acquire the same lock as input/data closures. Sample once
     // outside those closures, including the pen fallback path below.
     let pixels_per_point = ctx.pixels_per_point();
     let id = Id::new(("native-panel-drag", ctx.viewport_id()));
+    let response = ui.interact(rect, id.with("header"), Sense::click_and_drag());
     if app.session.prefs().workspace_locked {
         ctx.data_mut(|d| d.remove::<Drag>(id));
         super::clear_drag_point(&ctx);
-        return;
+        return SurfaceDrag { tapped: response.clicked(), response, moved_to: None };
     }
-    let response = ui.interact(rect, id.with("header"), Sense::click_and_drag());
     let touch_start = ctx.input(|i| {
         i.events.iter().find_map(|e| match e {
             egui::Event::Touch { device_id, id, phase: egui::TouchPhase::Start, pos, .. } if rect.contains(*pos) => Some((*pos, (*device_id, *id))),
@@ -190,7 +210,8 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
     });
     let pointer_start = ctx.input(|i| i.pointer.primary_pressed().then(|| i.pointer.press_origin()).flatten()).filter(|p| rect.contains(*p));
     if ctx.data(|d| d.get_temp::<Drag>(id)).is_none()
-        && let Some(local) = touch_start.map(|(p, _)| p).or(pointer_start).filter(|p| !crate::titlebar::frame_resize_contains(&ctx, *p, FRAME_GUTTER))
+        && let Some(local) =
+            touch_start.map(|(p, _)| p).or(pointer_start).filter(|p| compact || !crate::titlebar::frame_resize_contains(&ctx, *p, FRAME_GUTTER))
     {
         let outer = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min)).unwrap_or(Pos2::ZERO);
         let contact = touch_start.map(|(_, c)| c);
@@ -201,10 +222,13 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
         };
         let screen = native.unwrap_or((outer + local.to_vec2()) * pixels_per_point);
         ctx.data_mut(|d| {
-            d.insert_temp(id, Drag { offset_px: screen - outer * pixels_per_point, contact, native: native.is_some(), start_outer: outer, last: outer });
+            d.insert_temp(
+                id,
+                Drag { offset_px: screen - outer * pixels_per_point, contact, native: native.is_some(), start_outer: outer, last: outer, moved: false },
+            );
         });
     }
-    let Some(mut drag) = ctx.data(|d| d.get_temp::<Drag>(id)) else { return };
+    let Some(mut drag) = ctx.data(|d| d.get_temp::<Drag>(id)) else { return SurfaceDrag { tapped: response.clicked(), response, moved_to: None } };
     let (ended, cancelled) = ctx.input(|i| {
         // DragAndDrop consumes Escape during begin_pass; the raw copy still records it.
         let cancelled = i.raw.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }))
@@ -225,6 +249,9 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
             app.services.screen_cursor_pos.as_mut().and_then(|read| read())
         }
     } else {
+        None
+    }
+    .or_else(|| {
         ctx.input(|i| {
             i.events
                 .iter()
@@ -243,13 +270,14 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
                     (outer + local.to_vec2()) * pixels_per_point
                 })
         })
-    };
+    });
     if !cancelled && let Some(screen) = screen {
         if dockable && egui::DragAndDrop::payload::<Payload>(&ctx).is_some_and(|payload| payload.container == root.id) {
             super::set_drag_point(&ctx, root.id, from_screen(&ctx, screen), true);
         }
         let target = (screen - drag.offset_px) / pixels_per_point;
-        if target.is_finite() && target.distance_sq(drag.last) * pixels_per_point.powi(2) >= 1.0 {
+        drag.moved |= target.distance(drag.start_outer) >= ctx.options(|o| o.input_options.max_click_dist);
+        if drag.moved && target.is_finite() && target.distance_sq(drag.last) * pixels_per_point.powi(2) >= 1.0 {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(target));
             drag.last = target;
             if dockable {
@@ -258,7 +286,7 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
                 super::set_drag_point(&ctx, root.id, from_screen(&ctx, screen), true);
             }
         }
-        if ended && dockable {
+        if ended && drag.moved && dockable {
             queue_drop(&ctx, from_screen(&ctx, screen));
         }
     }
@@ -280,6 +308,61 @@ fn drag_title(app: &mut PhotocraftApp, ui: &mut egui::Ui, root: &Container, rect
     if response.hovered() || response.dragged() {
         ctx.set_cursor_icon(egui::CursorIcon::Default);
     }
+    SurfaceDrag {
+        tapped: !cancelled && !drag.moved && (response.clicked() || (ended && drag.contact.is_some())),
+        response,
+        moved_to: drag.moved.then(|| from_screen(&ctx, drag.last * pixels_per_point)),
+    }
+}
+
+#[derive(Default)]
+struct HostAction {
+    close: bool,
+    toggle: bool,
+    geometry: Option<Rect>,
+}
+
+fn icon_host(app: &mut PhotocraftApp, ctx: &egui::Context, root: &Container, icon: &str, title: &str, dockable: bool) -> HostAction {
+    let id = icon_viewport(root.id, app.ui.shell.layout_epoch);
+    let first = ctx.input(|i| i.raw.viewports.get(&id).is_none_or(|v| v.inner_rect.is_none()));
+    let size = Vec2::splat(super::PANEL_ICON_SIZE);
+    let mut spec = builder(ctx, root, title, first).with_resizable(false).with_min_inner_size(size).with_max_inner_size(size).with_inner_size(size);
+    if let (Some(area), Some(pos)) = (&app.services.monitor_work_area, spec.position) {
+        spec = spec.with_position(fit_panel_to_work_area(area, Rect::from_min_size(pos, size), scale(ctx, ViewportId::ROOT)).min);
+    }
+    set_role(ctx, id, Some(1));
+    ctx.show_viewport_immediate(id, spec, |ui, _| {
+        let ctx = ui.ctx().clone();
+        app.collect_screenshots(&ctx);
+        let drag = draggable_surface(app, ui, root, ui.max_rect(), dockable, true);
+        super::paint_panel_icon(ui, &drag.response, icon, title);
+        let outer = ctx.input(|i| i.viewport().outer_rect.filter(|r| r.is_finite() && r.is_positive()));
+        let position = drag.moved_to.or_else(|| outer.map(|r| from_screen(&ctx, r.min * ctx.pixels_per_point())));
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if close || drag.tapped {
+            set_role(&ctx, id, None);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        crate::hold_keys::publish_panel_alt(app, &ctx);
+        collect_shortcuts(app, &ctx);
+        HostAction { close, toggle: drag.tapped, geometry: position.map(|p| Rect::from_min_size(p, vec2(root.size[0], root.size[1]))) }
+    })
+}
+
+pub(super) fn show_panel_icon(app: &mut PhotocraftApp, ctx: &egui::Context, root: &Container, icon: &str, title: &str) {
+    let action = icon_host(app, ctx, root, icon, title, true);
+    if let Some(rect) = action.geometry
+        && let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.id == root.id)
+    {
+        c.position = [rect.left(), rect.top()];
+    }
+    if action.close {
+        let ids = app.ui.dock.containers.iter().filter(|c| c.id == root.id || c.stack == Some(root.id)).map(|c| c.id).collect::<Vec<_>>();
+        super::close_containers(app, &ids);
+    } else if action.toggle {
+        super::restore_host(app, root.id);
+    }
 }
 
 fn host(
@@ -289,13 +372,14 @@ fn host(
     title: &str,
     dockable: bool,
     mut body: impl FnMut(&mut PhotocraftApp, &mut egui::Ui),
-) -> (bool, Option<Rect>) {
+) -> HostAction {
     let id = viewport(root.id, app.ui.shell.layout_epoch);
     let focus_requested = take_focus_request(ctx, id);
     let mut geometry_result = None;
     let first = ctx.input(|i| i.raw.viewports.get(&id).is_none_or(|v| v.inner_rect.is_none()));
     set_role(ctx, id, Some(1));
     let mut close = false;
+    let mut minimize = false;
     let mut viewport_builder = builder(ctx, root, tl!(title), first);
     if !dockable {
         viewport_builder = viewport_builder.with_min_inner_size(AUX_MIN_SIZE);
@@ -331,7 +415,7 @@ fn host(
             if let Some(fill) = crate::theme::palette::override_color(ui.ctx(), photocraft_engine::prefs::palette::ColorSlot::FloatingTitle) {
                 ui.painter().rect_filled(bar, t.radius_sm, fill);
             }
-            ui.painter().with_clip_rect(Rect::from_min_max(bar.min, bar.max - vec2(28.0, 0.0))).text(
+            ui.painter().with_clip_rect(Rect::from_min_max(bar.min, bar.max - vec2(52.0, 0.0))).text(
                 bar.left_center() + vec2(4.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 tl!(title),
@@ -344,7 +428,13 @@ fn host(
             crate::icons::paint(ui, close_rect, "x", 13.0, t.icon);
             button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Close")));
             close |= button.on_hover_text(tl!("Close")).clicked();
-            drag_title(app, ui, root, Rect::from_min_max(bar.min, close_rect.left_bottom()), dockable);
+            let collapse_rect = close_rect.translate(vec2(-24.0, 0.0));
+            let collapse = ui.interact(collapse_rect, Id::new(("native-panel-minimize", root.id)), Sense::click());
+            crate::icons::button_chrome(ui, collapse_rect, false, collapse.hovered());
+            crate::icons::paint(ui, collapse_rect, "minus", 13.0, t.icon);
+            collapse.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Collapse Panel Group")));
+            minimize = collapse.on_hover_text(tl!("Collapse Panel Group")).clicked();
+            drag_title(app, ui, root, Rect::from_min_max(bar.min, collapse_rect.left_bottom()), dockable);
             body(app, ui);
         });
         crate::hold_keys::publish_panel_alt(app, &ctx);
@@ -381,13 +471,13 @@ fn host(
         {
             queue_drop(&ctx, root_point(&ctx, point));
         }
-        if close || (dockable && !super::floating_host_visible(app, root.id)) {
+        if close || minimize || (dockable && !super::floating_host_visible(app, root.id)) {
             set_role(&ctx, id, None);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             ctx.request_repaint_of(ViewportId::ROOT);
         }
     });
-    (close, geometry_result)
+    HostAction { close, toggle: minimize, geometry: geometry_result }
 }
 
 fn resize_frame(app: &mut PhotocraftApp, ui: &mut egui::Ui, dockable: bool) {
@@ -401,14 +491,19 @@ fn resize_frame(app: &mut PhotocraftApp, ui: &mut egui::Ui, dockable: bool) {
 }
 
 pub(super) fn show(app: &mut PhotocraftApp, ctx: &egui::Context, root: &Container, members: &[Container], title: &str) {
-    let (close, geometry) = host(app, ctx, root, title, true, |app, ui| super::stack_body(app, ui, members));
-    if let Some(rect) = geometry
+    let action = host(app, ctx, root, title, true, |app, ui| super::stack_body(app, ui, members));
+    if action.toggle
+        && let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.id == root.id)
+    {
+        c.minimized = true;
+    }
+    if let Some(rect) = action.geometry
         && let Some(current) = app.ui.dock.containers.iter_mut().find(|c| c.id == root.id)
     {
         current.position = [rect.left(), rect.top()];
         current.size = [rect.width(), rect.height()];
     }
-    if close {
+    if action.close {
         super::close_containers(app, &members.iter().map(|c| c.id).collect::<Vec<_>>());
     }
 }
@@ -429,10 +524,6 @@ pub(crate) fn auxiliary(
     embedded: egui::Window<'_>,
     mut body: impl FnMut(&mut PhotocraftApp, &mut egui::Ui),
 ) -> bool {
-    if ctx.embed_viewports() {
-        embedded.show(ctx, |ui| body(app, ui));
-        return false;
-    }
     let geometry_id = Id::new(("native-auxiliary-panel-geometry", spec.key));
     let geometry = ctx.data_mut(|d| d.get_persisted::<Rect>(geometry_id)).unwrap_or(Rect::from_min_size(spec.position, spec.size));
     let root = Container {
@@ -441,17 +532,52 @@ pub(crate) fn auxiliary(
         size: [geometry.width(), geometry.height()],
         ..Default::default()
     };
-    let id = viewport(root.id, app.ui.shell.layout_epoch);
-    ctx.data_mut(|d| {
-        let mut shown = d.get_temp::<HashMap<ViewportId, u64>>(Id::new(AUX_HOSTS)).unwrap_or_default();
-        shown.insert(id, app.frame);
-        d.insert_temp(Id::new(AUX_HOSTS), shown);
-    });
-    let (closed, geometry) = host(app, ctx, &root, spec.title, false, body);
-    if let Some(geometry) = geometry {
+    let compact_id = geometry_id.with("minimized");
+    let compact = ctx.data_mut(|d| d.get_persisted::<bool>(compact_id)).unwrap_or(false);
+    let icon = match spec.key {
+        "styles" => "sparkles",
+        "shapes" => "square",
+        "toolPresets" => super::Group::ToolPresets.icon(),
+        "cloneSource" => "stamp",
+        "type-styles-window" => "type",
+        "glyphs-window" => "grid-3x3",
+        "measurement-log" => "ruler",
+        "notes-panel" => "message-square",
+        "timeline" => "play",
+        "modifier-keys" => "settings",
+        "painting-preset-manager" => "brush",
+        _ => "panel-right",
+    };
+    let action = if ctx.embed_viewports() {
+        if compact {
+            let (toggle, position) = super::embedded_icon(ctx, &root, app.ui.shell.layout_epoch, app.session.prefs().workspace_locked, icon, spec.title);
+            HostAction { toggle, geometry: position.map(|p| Rect::from_min_size(p, geometry.size())), ..Default::default() }
+        } else {
+            let stored = ctx.data_mut(|d| d.get_persisted::<Rect>(geometry_id));
+            let embedded = if let Some(rect) = stored { embedded.current_pos(rect.min) } else { embedded };
+            let response = embedded.show(ctx, |ui| body(app, ui));
+            let toggle = response.as_ref().is_some_and(|r| super::embedded_minimize_requested(ctx, r.response.layer_id.id));
+            HostAction {
+                toggle,
+                geometry: response.map(|r| if toggle { Rect::from_min_size(r.response.rect.min, geometry.size()) } else { r.response.rect }),
+                ..Default::default()
+            }
+        }
+    } else {
+        let id = if compact { icon_viewport(root.id, app.ui.shell.layout_epoch) } else { viewport(root.id, app.ui.shell.layout_epoch) };
+        ctx.data_mut(|d| {
+            d.get_temp_mut_or_default::<HashMap<ViewportId, u64>>(Id::new(AUX_HOSTS)).insert(id, app.frame);
+        });
+        if compact { icon_host(app, ctx, &root, icon, spec.title, false) } else { host(app, ctx, &root, spec.title, false, body) }
+    };
+    if let Some(geometry) = action.geometry {
         ctx.data_mut(|d| d.insert_persisted(geometry_id, geometry));
     }
-    closed
+    if action.toggle || action.close {
+        ctx.data_mut(|d| d.insert_persisted(compact_id, !compact && action.toggle && !action.close));
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+    action.close
 }
 
 #[derive(Clone)]
@@ -489,43 +615,111 @@ pub(super) fn finish_pending(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
 fn application_keys_allowed(app: &PhotocraftApp, ctx: &egui::Context) -> bool {
     app.camera_raw.is_none()
+        && app.jpeg_options.is_none()
         && app.ui.dialogs.is_empty()
         && crate::dialogs::native_dialog_viewport(app).is_none()
         && app.discard.is_none()
         && !app.distort.active()
         && app.distort.gallery.is_none()
         && !crate::menu_nav::is_open(ctx)
+        && !egui::Popup::is_any_open(ctx)
+}
+
+#[derive(Clone)]
+enum PanelKey {
+    Command(String),
+    Tool(crate::shortcuts::ToolKey),
+    Digit { digit: u8, shift: bool, time: f64 },
 }
 
 #[derive(Clone)]
 struct PendingShortcut {
-    command: String,
+    key: PanelKey,
     document: Option<photocraft_doc::DocId>,
 }
 
-/// Native panel key events never enter ROOT's input stream. Resolve only
-/// application bindings after panel widgets have had first refusal, then let
-/// ROOT run the commands so dialogs and window commands get the correct host.
-fn collect_shortcuts(app: &PhotocraftApp, ctx: &egui::Context) {
-    if ctx.viewport_id() == ViewportId::ROOT || !application_keys_allowed(app, ctx) {
+/// Only the focused non-editing panel may hand its keyboard back. An actual pointer
+/// motion over the active canvas is required; a repaint or a different foreground
+/// application must never raise a document.
+pub(crate) fn return_focus_on_canvas_hover(app: &PhotocraftApp, response: &egui::Response) {
+    let ctx = &response.ctx;
+    if ctx.embed_viewports() || !response.contains_pointer() || !application_keys_allowed(app, ctx) {
         return;
     }
-    let frame_id = Id::new(("native-panel-shortcuts-collected-frame", ctx.viewport_id()));
+    let donor_id = Id::new(FOCUS_DONOR);
+    let Some(donor) = ctx
+        .data(|data| (data.get_temp::<bool>(Id::new("photocraft-native-app-active")) != Some(false)).then(|| data.get_temp::<ViewportId>(donor_id)).flatten())
+    else {
+        return;
+    };
+    let moved = ctx.input(|input| {
+        !input.focused
+            && !input.pointer.any_down()
+            && input.raw.viewports.get(&donor).is_some_and(|info| info.focused == Some(true))
+            && input.events.iter().any(|event| matches!(event, egui::Event::PointerMoved(pos) if response.interact_rect.contains(*pos)))
+    });
+    if moved {
+        ctx.data_mut(|data| data.remove::<ViewportId>(donor_id));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+}
+
+/// Resolve application presses after the panel's controls have seen them. ROOT executes
+/// in arrival order so a new dialog has the right parent and the right to subsequent keys.
+fn collect_shortcuts(app: &PhotocraftApp, ctx: &egui::Context) {
+    let viewport = ctx.viewport_id();
+    if viewport == ViewportId::ROOT {
+        return;
+    }
+    let allowed = application_keys_allowed(app, ctx);
+    let focus = if app.ui.text_edit.is_some() { crate::shortcut_dispatch::Focus::Text } else { crate::shortcut_dispatch::Focus::of(ctx) };
+    let donor = allowed && focus != crate::shortcut_dispatch::Focus::Text && ctx.input(|input| input.focused && !input.pointer.any_down());
+    ctx.data_mut(|data| {
+        let id = Id::new(FOCUS_DONOR);
+        if donor {
+            data.insert_temp(id, viewport);
+        } else if data.get_temp::<ViewportId>(id) == Some(viewport) {
+            data.remove::<ViewportId>(id);
+        }
+    });
+    if !allowed {
+        return;
+    }
+    let frame_id = Id::new(("native-panel-shortcuts-collected-frame", viewport));
     let frame = ctx.cumulative_frame_nr();
     if ctx.data(|data| data.get_temp::<u64>(frame_id)) == Some(frame) {
         return;
     }
-    let focus = if app.ui.text_edit.is_some() { crate::shortcut_dispatch::Focus::Text } else { crate::shortcut_dispatch::Focus::of(ctx) };
-    let mut commands = Vec::new();
-    while let Some(command) = crate::shortcut_dispatch::take_pressed_command(app, ctx, focus, app.ui.text_edit.is_some()) {
-        commands.push(command);
+    crate::shortcuts::normalize_native_clipboard(app, ctx);
+    if !ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))) {
+        return;
     }
-    if !commands.is_empty() {
-        let document = app.session.active().map(|state| state.doc.id);
+    let commands = crate::shortcut_dispatch::command_table(app, ctx, focus, app.ui.text_edit.is_some());
+    let document = app.session.active().map(|state| state.doc.id);
+    let time = crate::gpu_canvas::now_ms();
+    let keys = ctx.input_mut(|input| {
+        let mut keys = Vec::new();
+        input.events.retain(|event| {
+            let key = if let Some(command) = crate::shortcut_dispatch::command_for_event(&commands, event) {
+                PanelKey::Command(command)
+            } else if let Some(tool) = crate::shortcuts::tool_key(app, event, focus) {
+                PanelKey::Tool(tool)
+            } else if focus != crate::shortcut_dispatch::Focus::Text
+                && let Some((digit, shift)) = crate::opacity_keys::digit_press(event)
+            {
+                PanelKey::Digit { digit, shift, time }
+            } else {
+                return true;
+            };
+            keys.push(PendingShortcut { key, document });
+            false
+        });
+        keys
+    });
+    if !keys.is_empty() {
         ctx.data_mut(|data| {
             data.insert_temp(frame_id, frame);
-            data.get_temp_mut_or_default::<Vec<PendingShortcut>>(Id::new(SHORTCUTS))
-                .extend(commands.into_iter().map(|command| PendingShortcut { command, document }));
+            data.get_temp_mut_or_default::<Vec<PendingShortcut>>(Id::new(SHORTCUTS)).extend(keys);
         });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
@@ -545,7 +739,11 @@ fn finish_shortcuts(app: &mut PhotocraftApp, ctx: &egui::Context) {
         if app.session.active().map(|state| state.doc.id) != pending.document {
             continue;
         }
-        crate::shortcut_dispatch::dispatch(app, ctx, &pending.command);
+        match pending.key {
+            PanelKey::Command(command) => crate::shortcut_dispatch::dispatch(app, ctx, &command),
+            PanelKey::Tool(key) => crate::shortcuts::select_tool_key(app, &key),
+            PanelKey::Digit { digit, shift, time } => crate::opacity_keys::press(app, digit, shift, time),
+        }
     }
 }
 
@@ -586,7 +784,7 @@ mod tests {
         let b = builder(&ctx, &root, "Properties", true);
         assert_eq!(b.window_level, Some(egui::WindowLevel::Normal));
         request_group_focus(&app, &ctx, crate::dock::Group::Properties);
-        cleanup(&ctx, &[], 0, 1);
+        cleanup(&ctx, &[], 1);
         assert!(!take_focus_request(&ctx, viewport(71, 0)), "closing a host retires its pending focus");
     }
 
@@ -601,6 +799,50 @@ mod tests {
 
     fn mouse_button(pos: Pos2, pressed: bool) -> egui::Event {
         egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn compact_panel_edge_drag_accepts_mouse_and_pen_without_opening_v124() {
+        let size = Vec2::splat(super::super::PANEL_ICON_SIZE);
+        let rect = Rect::from_min_size(Pos2::ZERO, size);
+        for pen in [false, true] {
+            for start in [pos2(2.0, 20.0), pos2(38.0, 38.0)] {
+                let ctx = egui::Context::default();
+                let child = icon_viewport(91, 0);
+                let root = Container { id: 91, ..Default::default() };
+                let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+                let destination = start + vec2(64.0, 36.0);
+                let touch = |phase, pos| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(5), phase, pos, force: Some(0.5) };
+                let frames = if pen {
+                    [
+                        vec![],
+                        vec![touch(egui::TouchPhase::Start, start)],
+                        vec![touch(egui::TouchPhase::Move, destination)],
+                        vec![touch(egui::TouchPhase::End, destination)],
+                    ]
+                } else {
+                    [
+                        vec![egui::Event::PointerMoved(start)],
+                        vec![mouse_button(start, true)],
+                        vec![egui::Event::PointerMoved(destination)],
+                        vec![mouse_button(destination, false)],
+                    ]
+                };
+                let mut commands = vec![];
+                for events in frames {
+                    let mut output = ctx.run_ui(resize_input(child, size, events), |ui| {
+                        let drag = draggable_surface(&mut app, ui, &root, rect, true, true);
+                        assert!(!drag.tapped, "releasing a moved icon must not expand it");
+                    });
+                    commands.extend(output.viewport_output[&child].commands.clone());
+                    output.textures_delta.clear();
+                }
+                assert!(
+                    commands.iter().any(|c| matches!(c, ViewportCommand::OuterPosition(p) if *p == pos2(164.0,136.0))),
+                    "pen={pen}, {start:?}: {commands:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -782,7 +1024,7 @@ mod tests {
         set_role(&ctx, panel, Some(1));
         set_role(&ctx, popup, Some(2));
         ctx.data_mut(|d| d.insert_temp(Id::new(HOSTS), vec![panel]));
-        cleanup(&ctx, &[], 0, 0);
+        cleanup(&ctx, &[], 0);
         let roles = ctx.data(|d| d.get_temp::<HashMap<ViewportId, u8>>(Id::new(ROLES))).unwrap();
         assert!(!roles.contains_key(&panel));
         assert_eq!(roles.get(&popup), Some(&2));

@@ -10,6 +10,7 @@ pub(super) fn localize_error(error: String) -> String {
 }
 
 /// Output-copy settings are independent from the non-destructive filter parameters.
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct OutputOptions {
     pub depth: u8,
     pub resolution: f64,

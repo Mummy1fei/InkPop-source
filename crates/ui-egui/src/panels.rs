@@ -1011,16 +1011,18 @@ pub fn right_dock(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.y = 4.0;
             use crate::dock::Group;
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("panel-icon-rail-rect"), r));
-            let entries: [(&str, &str, Group); 7] = [
-                ("sliders-horizontal", tl!("Properties"), Group::Properties),
-                ("navigation", tl!("Navigator"), Group::Navigator),
-                ("palette", tl!("Color & Swatches"), Group::Color),
-                ("layers", tl!("Layers"), Group::Layers),
-                ("clock", tl!("History"), Group::History),
-                ("brush", tl!("Brushes"), Group::Brush),
-                ("settings", tl!("Tool Presets"), Group::ToolPresets),
+            let entries = [
+                (tl!("Properties"), Group::Properties),
+                (tl!("Navigator"), Group::Navigator),
+                (tl!("Color & Swatches"), Group::Color),
+                (tl!("Layers"), Group::Layers),
+                (tl!("History"), Group::History),
+                (tl!("Brushes"), Group::Brush),
+                (tl!("Tool Presets"), Group::ToolPresets),
+                (tl!("Brush Favorites"), Group::BrushFavorites),
             ];
-            for (icon, name, g) in entries {
+            for (name, g) in entries {
+                let icon = g.icon();
                 // Studio floats Properties outside the dock.
                 let legacy_floating = match g {
                     Group::Brush => p.brush_floating,
@@ -1081,6 +1083,7 @@ fn dock_panels(app: &mut PhotocraftApp, ui: &mut egui::Ui, p: &crate::state::Pan
             (Group::History, p.history),
             (Group::Brush, p.brush_settings && !p.brush_floating),
             (Group::ToolPresets, p.tool_presets && !p.tool_presets_floating),
+            (Group::BrushFavorites, p.brush_favorites),
             (Group::Layers, p.layers),
         ]
         .into_iter()
@@ -1125,6 +1128,7 @@ pub(crate) fn dock_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, group: crate
         (Group::History, _) => crate::comps_ui::panel(app, ui),
         (Group::Brush, tab) => crate::brush_panel::body(app, ui, tab),
         (Group::ToolPresets, _) => crate::preset_panels::tool_presets_panel(app, ui),
+        (Group::BrushFavorites, _) => crate::preset_panels::brush_favorites_panel(app, ui),
         (Group::Layers, 0) => layers(app, ui),
         (Group::Layers, 1) => channels(app, ui),
         (Group::Layers, _) => crate::vector_ui::paths_panel(app, ui),
@@ -2432,10 +2436,27 @@ fn brush_preset_chip(app: &mut PhotocraftApp, ui: &mut egui::Ui, b: &mut photocr
         }
         return None;
     }
-    egui::Popup::from_toggle_button_response(&resp)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| crate::brush_picker::body(app, ui, b))
-        .and_then(|r| r.inner)
+    // egui tracks one memory-backed popup per viewport. Keep the outer picker
+    // independently open, so its gear and row menus can use that popup slot.
+    let id = resp.id.with("embedded-brush-picker");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let mut open = ui.data(|d| d.get_temp::<u64>(id)).is_some_and(|last| frame.saturating_sub(last) <= 1);
+    if resp.clicked() {
+        open = !open;
+    }
+    let child_open = open && egui::Popup::is_any_open(ui.ctx());
+    let close = if child_open { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
+    let pick =
+        egui::Popup::from_response(&resp).open_bool(&mut open).close_behavior(close).show(|ui| crate::brush_picker::body(app, ui, b)).and_then(|r| r.inner);
+    if child_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        open = true;
+    }
+    if open && !matches!(pick, Some(crate::brush_picker::Pick::OpenSettings | crate::brush_picker::Pick::Manage(_))) {
+        ui.data_mut(|d| d.insert_temp(id, frame));
+    } else {
+        ui.data_mut(|d| d.remove::<u64>(id));
+    }
+    pick
 }
 
 /// Drag a layer row to reorder: drop on the upper/lower half to place above/below, or on the middle

@@ -94,6 +94,8 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ("slash", include_bytes!("../../../assets/icons/slash.svg")),
     ("slice-knife", include_bytes!("../../../assets/icons/slice-knife.svg")),
     ("sliders-horizontal", include_bytes!("../../../assets/icons/sliders-horizontal.svg")),
+    ("star", include_bytes!("../../../assets/icons/star.svg")),
+    ("star-filled", include_bytes!("../../../assets/icons/star-filled.svg")),
     ("sparkles", include_bytes!("../../../assets/icons/sparkles.svg")),
     ("spline", include_bytes!("../../../assets/icons/spline.svg")),
     ("square", include_bytes!("../../../assets/icons/square.svg")),

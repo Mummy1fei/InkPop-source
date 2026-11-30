@@ -651,22 +651,9 @@ fn float_window(
         .shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: t.shadow })
         .inner_margin(egui::Margin::same(8));
     let canvas = app.last_canvas_rect;
-    if !ctx.embed_viewports() {
-        return crate::panel_workspace::native::auxiliary(
-            app,
-            ctx,
-            crate::panel_workspace::native::Auxiliary {
-                key,
-                title,
-                position: pos2((canvas.right() - width - 16.0 - offset).max(canvas.left() + 8.0), canvas.top() + 40.0),
-                size: vec2(width + 24.0, 400.0),
-            },
-            egui::Window::new(title),
-            |app, ui| body(app, ui),
-        );
-    }
+    let position = pos2((canvas.right() - width - 16.0 - offset).max(canvas.left() + 8.0), canvas.top() + 40.0);
     let mut close = false;
-    egui::Window::new(title)
+    let embedded = egui::Window::new(title)
         .drag_area(egui::WindowDrag::TitleBar)
         .id(egui::Id::new(("preset-window", key)))
         .title_bar(true)
@@ -674,8 +661,16 @@ fn float_window(
         .default_size(vec2(width, 350.0))
         .min_size(vec2(250.0, 180.0))
         .frame(frame)
-        .default_pos(pos2((canvas.right() - width - 16.0 - offset).max(canvas.left() + 8.0), canvas.top() + 40.0))
-        .show(ctx, |ui| {
+        .default_pos(position);
+    let native_close = crate::panel_workspace::native::auxiliary(
+        app,
+        ctx,
+        crate::panel_workspace::native::Auxiliary { key, title, position, size: vec2(width + 24.0, 400.0) },
+        embedded,
+        |app, ui| {
+            if !ctx.embed_viewports() {
+                return body(app, ui);
+            }
             if key != "toolPresets" {
                 ui.set_width(width);
             }
@@ -705,8 +700,9 @@ fn float_window(
             crate::widgets::hairline(ui);
             ui.add_space(4.0);
             body(app, ui);
-        });
-    close
+        },
+    );
+    close || native_close
 }
 
 /// Draws the open floating panels (Styles, Shapes, Tool Presets, Clone Source).
@@ -943,20 +939,37 @@ pub fn select_tool_preset(app: &mut PhotocraftApp, name: &str) {
 }
 
 pub fn tool_presets_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    tool_preset_list(app, ui, false);
+}
+
+pub(crate) fn brush_favorites_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    tool_preset_list(app, ui, true);
+}
+
+fn tool_preset_list(app: &mut PhotocraftApp, ui: &mut egui::Ui, favorites_only: bool) {
     let t = Tokens::get(ui.ctx());
-    let only = app.ui.presets_ui.current_tool_only;
+    let only = !favorites_only && app.ui.presets_ui.current_tool_only;
     let cur = app.ui.tool;
-    let mut items: Vec<(String, String)> =
-        app.session.presets.tool_presets.iter().filter(|p| !only || Tool::from_name(&p.tool) == Some(cur)).map(|p| (p.name.clone(), p.tool.clone())).collect();
+    let mut items: Vec<_> = app
+        .session
+        .presets
+        .tool_presets
+        .iter()
+        .filter(|p| !favorites_only || p.favorite)
+        .filter_map(|p| {
+            let tool = Tool::from_name(&p.tool);
+            (!only || tool == Some(cur)).then_some((p, tool))
+        })
+        .collect();
     if app.ui.presets_ui.tool_sort_by_tool {
-        items.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        items.sort_by(|(a, _), (b, _)| a.tool.cmp(&b.tool).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     }
     let view = app.ui.presets_ui.tool_list_view;
     let selected = app.ui.presets_ui.selected.get("toolPresets").cloned();
     let mut action: Option<(String, Value)> = None;
     let mut pick: Option<String> = None;
     // Rename field.
-    if let Some((_, key, mut text)) = app.ui.presets_ui.renaming.clone().filter(|r| r.0 == "toolPresets") {
+    if let Some((_, key, mut text)) = app.ui.presets_ui.renaming.clone().filter(|r| !favorites_only && r.0 == "toolPresets") {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(tl!("Name:")).color(t.text_dim).size(11.5));
             let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width() - 4.0));
@@ -979,61 +992,106 @@ pub fn tool_presets_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             }
         });
     }
-    let list_height = (ui.available_height() - 34.0).max(30.0);
-    egui::ScrollArea::vertical().id_salt("tool-presets").max_height(list_height).auto_shrink([false, false]).show_palette(ui, |ui| {
+    let list_height = if favorites_only { ui.available_height() } else { (ui.available_height() - 34.0).max(30.0) };
+    let list_id = if favorites_only { "favorite-tool-presets" } else { "tool-presets" };
+    let scroll = egui::ScrollArea::vertical().id_salt(list_id).max_height(list_height).auto_shrink([false, false]);
+    let height = if view == ToolPresetView::Large { 36.0 } else { 24.0 };
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        if items.is_empty() {
-            empty(ui, if only { tl!("No presets for the current tool.") } else { tl!("No tool presets.") });
-        }
-        for (name, tool) in &items {
-            let height = if view == ToolPresetView::Large { 36.0 } else { 24.0 };
-            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected.as_deref() == Some(name), name));
-            if selected.as_deref() == Some(name) {
-                ui.painter().rect_filled(r, 0.0, t.accent.gamma_multiply(0.25));
-                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(3., r.height())), 0.0, t.accent);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, t.hover.gamma_multiply(0.5));
+        scroll.show_palette_rows(ui, height, items.len().max(1), |ui, visible| {
+            if items.is_empty() {
+                let hint = if favorites_only {
+                    tl!("Click the star beside a preset in Tool Presets to add it here.")
+                } else if only {
+                    tl!("No presets for the current tool.")
+                } else {
+                    tl!("No tool presets.")
+                };
+                empty(ui, hint);
+                return;
             }
-            let icon = Tool::from_name(tool).map(crate::icons::tool_icon).unwrap_or("settings");
-            if view != ToolPresetView::Text {
-                let size = if view == ToolPresetView::Large { 24.0 } else { 16.0 };
-                crate::icons::paint(ui, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(size, size)), icon, size - 3.0, t.icon);
-            }
-            let left = if view == ToolPresetView::Text { 8.0 } else { 34.0 };
-            ui.painter().text(pos2(r.left() + left, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.5), t.text);
-            if resp.clicked() {
-                pick = Some(name.clone());
-            }
-            if resp.secondary_clicked() {
-                app.ui.presets_ui.selected.insert("toolPresets".into(), name.clone());
-            }
-            resp.context_menu(|ui| {
-                if ui.button(tl!("Rename Tool Preset…")).clicked() {
-                    app.ui.presets_ui.renaming = Some(("toolPresets".into(), name.clone(), name.clone()));
-                    ui.close();
+            for &(preset, tool) in items.get(visible).unwrap_or_default() {
+                let name = &preset.name;
+                let is_selected = selected.as_ref() == Some(name);
+                let can_star = preset.supports_favorites();
+                let (_, row) = ui.allocate_space(vec2(ui.available_width(), height));
+                let mut label_rect = row;
+                if can_star {
+                    label_rect.max.x = (row.right() - 26.0).max(row.left());
                 }
-                if ui.button(tl!("Delete Tool Preset")).clicked() {
-                    action = Some(("tool.presets.edit".into(), json!({"action": "delete", "preset": name})));
-                    ui.close();
+                let row_id = ui.id().with((list_id, name));
+                let resp = ui.interact(label_rect, row_id, Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, is_selected, name));
+                if is_selected {
+                    ui.painter().rect_filled(row, 0.0, t.accent.gamma_multiply(0.25));
+                    ui.painter().rect_filled(Rect::from_min_size(row.min, vec2(3., row.height())), 0.0, t.accent);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(label_rect, 0.0, t.hover.gamma_multiply(0.5));
                 }
-            });
-        }
-    });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        crate::widgets::checkbox(ui, &mut app.ui.presets_ui.current_tool_only, tl!("Current Tool Only"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let new = crate::icons::button(ui, "plus", 24.0, false, tl!("Create new tool preset"));
-            new.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Create new tool preset")));
-            if new.clicked() {
-                let label = cur.label().to_string();
-                let opts = json!({"toolOptions": serde_json::to_value(&app.ui.tool_options).unwrap_or_default()});
-                action = Some(("tool.presets.new".into(), json!({"name": label, "tool": tool_id(cur), "options": opts})));
+                let icon = tool.map(crate::icons::tool_icon).unwrap_or("settings");
+                if view != ToolPresetView::Text {
+                    let size = if view == ToolPresetView::Large { 24.0 } else { 16.0 };
+                    crate::icons::paint(ui, Rect::from_center_size(pos2(row.left() + 16.0, row.center().y), vec2(size, size)), icon, size - 3.0, t.icon);
+                }
+                let left = if view == ToolPresetView::Text { 8.0 } else { 34.0 };
+                ui.painter().with_clip_rect(label_rect).text(
+                    pos2(row.left() + left, row.center().y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    FontId::proportional(11.5),
+                    t.text,
+                );
+                if resp.clicked() {
+                    pick = Some(name.clone());
+                }
+                if !favorites_only {
+                    if resp.secondary_clicked() {
+                        app.ui.presets_ui.selected.insert("toolPresets".into(), name.clone());
+                    }
+                    resp.context_menu(|ui| {
+                        if ui.button(tl!("Rename Tool Preset…")).clicked() {
+                            app.ui.presets_ui.renaming = Some(("toolPresets".into(), name.clone(), name.clone()));
+                            ui.close();
+                        }
+                        if ui.button(tl!("Delete Tool Preset")).clicked() {
+                            action = Some(("tool.presets.edit".into(), json!({"action": "delete", "preset": name})));
+                            ui.close();
+                        }
+                    });
+                }
+                if can_star {
+                    let star_rect = Rect::from_min_max(pos2(label_rect.right(), row.top()), row.max);
+                    let star = ui.interact(star_rect, row_id.with("star"), Sense::click());
+                    let hint = if preset.favorite { tl!("Remove from Brush Favorites") } else { tl!("Add to Brush Favorites") };
+                    star.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, preset.favorite, format!("{hint} · {name}")));
+                    if star.hovered() {
+                        ui.painter().rect_filled(star_rect.shrink(2.0), 3.0, t.hover);
+                    }
+                    let color = if preset.favorite || star.hovered() { t.accent } else { t.icon };
+                    crate::icons::paint(ui, star_rect, if preset.favorite { "star-filled" } else { "star" }, 15.0, color);
+                    if star.on_hover_text(hint).clicked() {
+                        action = Some(("tool.presets.edit".into(), json!({"action":"favorite", "preset":name, "favorite":!preset.favorite})));
+                    }
+                }
             }
         });
     });
+    if !favorites_only {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            crate::widgets::checkbox(ui, &mut app.ui.presets_ui.current_tool_only, tl!("Current Tool Only"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let new = crate::icons::button(ui, "plus", 24.0, false, tl!("Create new tool preset"));
+                new.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Create new tool preset")));
+                if new.clicked() {
+                    let label = cur.label().to_string();
+                    let opts = json!({"toolOptions": serde_json::to_value(&app.ui.tool_options).unwrap_or_default()});
+                    action = Some(("tool.presets.new".into(), json!({"name": label, "tool": tool_id(cur), "options": opts})));
+                }
+            });
+        });
+    }
     if let Some(n) = pick {
         app.ui.presets_ui.selected.insert("toolPresets".into(), n.clone());
         select_tool_preset(app, &n);
@@ -1677,6 +1735,48 @@ mod tests {
             assert_eq!(checked(&app, id), Some(true));
             invoke(&mut app, &ctx, id, json!({"show": false})).unwrap();
             assert_eq!(checked(&app, id), Some(false));
+        }
+    }
+
+    #[test]
+    fn brush_favorites_star_does_not_select_and_favorite_row_applies_original_tool() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _) = app();
+        app.ui.tool = Tool::Brush;
+        app.ui.presets_ui.current_tool_only = false;
+        app.run("tool.presets.new", json!({"name":"Wet Test","tool":"Mixer Brush Tool","options":{"brush":{"size":37.0}}})).unwrap();
+        app.run("tool.presets.new", json!({"name":"Smudge Test","tool":"Smudge Tool","options":{"brush":{"size":23.0}}})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(330.0, 540.0)).build_ui_state(
+            |ui, (app, favorites): &mut (PhotocraftApp, bool)| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                    tool_preset_list(app, ui, *favorites);
+                }
+            },
+            (app, false),
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(3);
+        let before = h.state().0.session.tools.brush.clone();
+        assert!(h.query_by_label("Add to Brush Favorites · Radial Gradient").is_none());
+        for name in ["Wet Test", "Smudge Test", "Soft Eraser 60 px"] {
+            h.get_by_label(&format!("Add to Brush Favorites · {name}")).click();
+            h.run_steps(3);
+            assert_eq!(h.state().0.ui.tool, Tool::Brush);
+            assert_eq!(h.state().0.session.tools.brush, before);
+        }
+        h.state_mut().0.ui.presets_ui.current_tool_only = true;
+        h.state_mut().1 = true;
+        h.run_steps(3);
+        assert!(h.query_by_label("Soft Round 100 px").is_none());
+        for (name, tool, size) in [("Wet Test", Tool::MixerBrush, 37.0), ("Smudge Test", Tool::Smudge, 23.0), ("Soft Eraser 60 px", Tool::Eraser, 60.0)] {
+            h.get_by_label(name).click();
+            h.run_steps(3);
+            assert_eq!(h.state().0.ui.tool, tool);
+            assert_eq!(h.state().0.session.tools.brush.size, size);
+            h.get_by_label(&format!("Remove from Brush Favorites · {name}")).click();
+            h.run_steps(3);
+            assert!(h.query_by_label(name).is_none());
+            assert_eq!(h.state().0.ui.tool, tool);
         }
     }
 

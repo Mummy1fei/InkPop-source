@@ -679,6 +679,10 @@
 	Swatches	Swatch
 	Timeline	Timeline
 	Tool Presets	Preset Alat
+	Brush Favorites	Kuas Favorit
+	Add to Brush Favorites	Tambahkan ke Kuas Favorit
+	Remove from Brush Favorites	Hapus dari Kuas Favorit
+	Click the star beside a preset in Tool Presets to add it here.	Di panel Preset Alat, klik bintang di samping preset untuk menambahkannya ke favorit.
 	Tools	Alat
 	About PhotoCraft	Tentang PhotoCraft
 	PhotoCraft Website	Situs Web PhotoCraft
@@ -2863,3 +2867,64 @@ cameraRaw	Blending	Pembauran
 	Subject Quality:	Kualitas subjek:
 	Precise (CPU)	Presisi (CPU)
 	Subject Recognition Quality	Kualitas Pengenalan Subjek
+
+# Brush picker and library menus
+	Brush picker options	Opsi pemilih kuas
+	New Brush Preset…	Preset kuas baru…
+	New Brush Group…	Grup kuas baru…
+	Append Default Brushes	Tambahkan kuas bawaan
+	Export Selected Brushes…	Ekspor kuas terpilih…
+	Brush Name	Nama kuas
+	Brush Stroke	Goresan kuas
+	Show Additional Preset Information	Tampilkan informasi preset tambahan
+	Show Search Bar	Tampilkan bilah pencarian
+	Show Recent Brushes	Tampilkan kuas terbaru
+	Recent Brushes	Kuas terbaru
+	Convert Legacy Tool Presets	Konversi preset alat lama
+	Legacy Brushes…	Kuas lama…
+
+	Brush Group	Grup kuas
+	New Brush Group	Grup kuas baru
+	Convert Tool Presets to Brushes	Konversi preset alat menjadi kuas
+	Brush file exceeds 128 MiB.	Ukuran berkas kuas melebihi 128 MiB.
+	Choose a Photoshop .abr brush file.	Pilih berkas kuas Photoshop (.abr).
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	Pilih berkas kuas InkPop (.inkbrushes) atau Photoshop (.abr).
+	Save brushes with the .inkbrushes extension.	Simpan kuas dengan ekstensi .inkbrushes.
+
+	Ungrouped	Tanpa grup
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ Buat masker baru
+	Luminance Range	Rentang luminans
+	Mask Color Range	Rentang warna
+	Automatic Selection	Seleksi otomatis
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	Mode cepat mengutamakan kecepatan. Mode presisi memperhalus tepi subjek dengan CPU.
+	Waiting for cancellation…	Membatalkan…
+	Selecting…	Memilih…
+	Cancel Selection	Batalkan seleksi
+	Choose a mask to start a local adjustment.	Pilih masker untuk memulai penyesuaian lokal.
+	Drag on the preview to place {mask}.	Seret pada pratinjau untuk menempatkan {mask}.
+	Cancel Drawing	Batalkan gambar
+	Edit Mask	Edit masker
+	Mask Overlay	Hamparan masker
+	{mask} (base)	{mask} (dasar)
+	Local Adjustments	Penyesuaian lokal
+	Invert Mask	Balikkan masker
+
+# Brush picker and library menus
+	Intersection component	Komponen irisan
+	Subtract component	Kurangi komponen
+	Finish Drawing	Selesaikan gambar
+	Position and Shape	Posisi dan bentuk
+	Center X	Pusat X
+	Center Y	Pusat Y
+	Horizontal Radius	Radius horizontal
+	Vertical Radius	Radius vertikal
+	Lower Limit	Batas bawah
+	Upper Limit	Batas atas
+	Click the image to sample a color.	Klik gambar untuk mengambil sampel warna.
+	Refine this selection by adding or subtracting a component.	Perhalus seleksi dengan menambah atau mengurangi komponen.
+	Drag out from the center to draw an ellipse.	Seret keluar dari tengah untuk menggambar elips.
+	Drag the center to move, the edge to resize, or just outside to rotate.	Seret bagian tengah untuk memindahkan, tepi untuk mengubah ukuran, atau tepat di luar tepi untuk memutar.
+	Drag in the direction of the gradient.	Seret searah gradien.
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	Seret titik ujung untuk menyesuaikan gradien atau titik tengah untuk memindahkannya.

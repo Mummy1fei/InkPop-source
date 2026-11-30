@@ -42,12 +42,37 @@ pub enum Group {
     ToolPresets,
     /// Layers | Channels | Paths.
     Layers,
+    /// User-starred painting tool presets.
+    BrushFavorites,
 }
 
 impl Group {
     /// Photoshop Essentials order, top to bottom.
-    pub const ALL: [Group; 8] =
-        [Group::Color, Group::Properties, Group::Character, Group::Navigator, Group::History, Group::Brush, Group::ToolPresets, Group::Layers];
+    pub const ALL: [Group; 9] = [
+        Group::Color,
+        Group::Properties,
+        Group::Character,
+        Group::Navigator,
+        Group::History,
+        Group::Brush,
+        Group::ToolPresets,
+        Group::BrushFavorites,
+        Group::Layers,
+    ];
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Group::Color => "palette",
+            Group::Properties => "sliders-horizontal",
+            Group::Character => "type",
+            Group::Navigator => "navigation",
+            Group::History => "clock",
+            Group::Brush => "brush",
+            Group::ToolPresets => "settings",
+            Group::BrushFavorites => "star",
+            Group::Layers => "layers",
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -58,6 +83,7 @@ impl Group {
             Group::History => "history",
             Group::Brush => "brush",
             Group::ToolPresets => "toolPresets",
+            Group::BrushFavorites => "brushFavorites",
             Group::Layers => "layers",
         }
     }
@@ -72,7 +98,7 @@ impl Group {
             Group::Navigator => 210.0,
             Group::History => 200.0,
             Group::Brush => 420.0,
-            Group::ToolPresets => 250.0,
+            Group::ToolPresets | Group::BrushFavorites => 250.0,
             Group::Layers => 320.0,
         }
     }
@@ -87,7 +113,7 @@ impl Group {
             Group::Navigator => 140.0,
             Group::History => 130.0,
             Group::Brush => 230.0,
-            Group::ToolPresets => 150.0,
+            Group::ToolPresets | Group::BrushFavorites => 150.0,
             Group::Layers => 200.0,
         }
     }
@@ -120,13 +146,14 @@ impl Group {
             Group::History => &["History", "Actions", "Layer Comps"],
             Group::Brush => &["Brush Settings", "Brushes"],
             Group::ToolPresets => &["Tool Presets"],
+            Group::BrushFavorites => &["Brush Favorites"],
             Group::Layers => &["Layers", "Channels", "Paths"],
         }
     }
 
     /// Tabs that lay out their own scrolling list and footer (they fill the group).
     pub fn scrolls_itself(self, tab: usize) -> bool {
-        matches!((self, tab), (Group::Layers, 0) | (Group::History, 0) | (Group::Brush, _) | (Group::ToolPresets, _))
+        matches!((self, tab), (Group::Layers, 0) | (Group::History, 0) | (Group::Brush | Group::ToolPresets | Group::BrushFavorites, _))
     }
 
     pub(crate) fn tab_mut(self, tabs: &mut DockTabs) -> &mut usize {
@@ -138,6 +165,7 @@ impl Group {
             Group::History => &mut tabs.history,
             Group::Brush => &mut tabs.brush,
             Group::ToolPresets => &mut tabs.tool_presets,
+            Group::BrushFavorites => &mut tabs.brush_favorites,
             Group::Layers => &mut tabs.layers,
         }
     }
@@ -156,6 +184,7 @@ impl Group {
             Group::History => panels.history,
             Group::Brush => panels.brush_settings,
             Group::ToolPresets => panels.tool_presets,
+            Group::BrushFavorites => panels.brush_favorites,
             Group::Layers => panels.layers,
         }
     }
@@ -169,6 +198,7 @@ impl Group {
             Group::History => &mut panels.history,
             Group::Brush => &mut panels.brush_settings,
             Group::ToolPresets => &mut panels.tool_presets,
+            Group::BrushFavorites => &mut panels.brush_favorites,
             Group::Layers => &mut panels.layers,
         }
     }
@@ -328,15 +358,29 @@ pub fn reveal(app: &mut PhotocraftApp, g: Group) {
     // Old or customised workspaces may contain only a subset of panel groups.
     if !app.ui.dock.containers.is_empty() && !app.ui.dock.containers.iter().any(|c| c.tabs.iter().any(|t| t.group == g)) {
         let id = app.ui.dock.containers.iter().map(|c| c.id).max().unwrap_or(0).saturating_add(1);
-        app.ui.dock.containers.push(crate::panel_workspace::Container {
-            id,
-            tabs: (0..g.tabs(false).len()).map(|index| crate::panel_workspace::Tab { group: g, index }).collect(),
-            selected: wanted,
-            height: g.default_height(),
-            ..Default::default()
-        });
+        let slot = app
+            .ui
+            .dock
+            .containers
+            .iter()
+            .position(|c| g == Group::BrushFavorites && !c.floating && c.tabs.iter().any(|t| t.group == Group::Layers))
+            .unwrap_or(app.ui.dock.containers.len());
+        app.ui.dock.containers.insert(
+            slot,
+            crate::panel_workspace::Container {
+                id,
+                tabs: (0..g.tabs(false).len()).map(|index| crate::panel_workspace::Tab { group: g, index }).collect(),
+                selected: wanted,
+                height: g.default_height(),
+                ..Default::default()
+            },
+        );
     }
+    let hosts: Vec<_> = app.ui.dock.containers.iter().filter(|c| c.tabs.iter().any(|t| t.group == g)).map(|c| c.stack.unwrap_or(c.id)).collect();
     for c in &mut app.ui.dock.containers {
+        if c.minimized && hosts.contains(&c.id) {
+            c.minimized = false;
+        }
         if c.tabs.iter().any(|t| t.group == g) {
             c.closed = false;
             c.auto_properties = false;
@@ -356,7 +400,7 @@ pub fn rail_active(app: &PhotocraftApp, g: Group, docked: bool) -> bool {
     }
     if !app.ui.dock.containers.is_empty() {
         return app.ui.dock.containers.iter().any(|c| {
-            if c.closed || c.collapsed {
+            if c.closed || c.collapsed || c.minimized || c.stack.is_some_and(|id| app.ui.dock.containers.iter().any(|host| host.id == id && host.minimized)) {
                 return false;
             }
             let tabs = crate::panel_workspace::visible(app, c);

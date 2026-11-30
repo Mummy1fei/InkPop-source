@@ -134,7 +134,8 @@ pub fn show_picker(app: &mut PhotocraftApp, ctx: &egui::Context) {
         return;
     }
     let Some([x, y]) = app.ui.brush_picker else { return };
-    if !has_brush_picker(app.ui.tool) || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+    let menu_open = egui::Popup::is_any_open(ctx);
+    if !has_brush_picker(app.ui.tool) || (!menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter))) {
         app.ui.brush_picker = None;
         return;
     }
@@ -160,13 +161,13 @@ pub fn show_picker(app: &mut PhotocraftApp, ctx: &egui::Context) {
             })
             .inner;
         crate::brush_panel::commit_gesture(app, ui.ctx(), &before, &b);
-        if pick == Some(crate::brush_picker::Pick::OpenSettings) {
+        if matches!(pick, Some(crate::brush_picker::Pick::OpenSettings | crate::brush_picker::Pick::Manage(_))) {
             app.ui.brush_picker = None;
         }
         crate::brush_picker::apply(app, ui.ctx(), pick);
     });
     let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
-    if outside {
+    if outside && !menu_open {
         app.ui.brush_picker = None;
     }
 }

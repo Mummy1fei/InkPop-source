@@ -237,6 +237,7 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, d: &Dialog, fields: &mut ser
             }
             crate::filter_dialog::body(ui, fields)
         }
+        DialogKind::Command if fields.contains_key("__brushLibrary") => crate::brush_library_actions::body(ui, fields),
         DialogKind::Command if crate::brush_panel::owns_new_preset(fields) => crate::brush_panel::new_preset_body(ui, fields),
         DialogKind::Command if fields.contains_key("__form") => crate::view_cmds::form_body(ui, fields),
         DialogKind::Command => {}
@@ -383,8 +384,18 @@ pub fn title(d: &Dialog) -> String {
 
 /// Confirm a dialog: run its action and close it. Used by the OK button and by automation.
 pub fn confirm(app: &mut PhotocraftApp, id: u64) -> Result<Value, String> {
-    if let Some(fields) = app.ui.dialogs.iter().find(|d| d.id == id && crate::brush_panel::owns_new_preset(&d.fields)).map(|d| d.fields.clone()) {
-        let result = crate::brush_panel::confirm_new_preset(app, &fields);
+    if let Some(fields) = app
+        .ui
+        .dialogs
+        .iter()
+        .find(|d| d.id == id && (crate::brush_panel::owns_new_preset(&d.fields) || d.fields.contains_key("__brushLibrary")))
+        .map(|d| d.fields.clone())
+    {
+        let result = if fields.contains_key("__brushLibrary") {
+            crate::brush_library_actions::confirm(app, &fields)
+        } else {
+            crate::brush_panel::confirm_new_preset(app, &fields)
+        };
         match &result {
             Ok(_) => {
                 app.ui.close_dialog(id);

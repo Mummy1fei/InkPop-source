@@ -125,6 +125,35 @@ fn reveal_recreates_color_missing_from_saved_containers() {
 }
 
 #[test]
+fn dragging_favorites_from_an_old_workspaces_rail_shows_a_floating_icon() {
+    use crate::panel_workspace::{Container, Tab};
+    use egui_kittest::kittest::Queryable;
+    let (mut app, _, _) = app_with_layers();
+    app.ui.dock.containers = vec![Container { id: 91, tabs: vec![Tab { group: Group::Layers, index: 0 }], ..Default::default() }];
+    let mut h = harness(app, vec2(1400.0, 950.0), ThemeKind::Studio);
+    let label = crate::i18n::tr(crate::i18n::current(), "Brush Favorites");
+    let rail = h.get_by_label(label).rect().center();
+    let to = Pos2::new(420., 300.);
+    drag(&mut h, rail, to);
+    h.run_steps(4);
+    let find = |app: &PhotocraftApp| app.ui.dock.containers.iter().find(|c| c.tabs.iter().any(|t| t.group == Group::BrushFavorites)).cloned().unwrap();
+    let panel = find(h.state());
+    assert!(panel.floating && panel.collapsed);
+    assert_eq!(panel.position, [to.x, to.y]);
+    // A click on the floating icon expands in place; another click on the rail retracts it.
+    for pos in [to + vec2(20., 20.), rail] {
+        h.event(egui::Event::PointerMoved(pos));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.step();
+        h.event(egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(4);
+        assert_eq!(find(h.state()).collapsed, pos == rail);
+        assert!(find(h.state()).floating);
+    }
+}
+
+#[test]
 fn default_groups_can_float_persist_and_dock_again() {
     use egui_kittest::kittest::Queryable;
     for g in [Group::Color, Group::History, Group::Layers, Group::Properties] {
@@ -216,7 +245,17 @@ fn bad_stored_values_are_sanitised() {
     let mut l = DockLayout { order: vec![Group::Layers, Group::Layers, Group::Color], ..Default::default() };
     assert_eq!(
         l.order(),
-        vec![Group::Layers, Group::Color, Group::Properties, Group::Character, Group::Navigator, Group::History, Group::Brush, Group::ToolPresets]
+        vec![
+            Group::Layers,
+            Group::Color,
+            Group::Properties,
+            Group::Character,
+            Group::Navigator,
+            Group::History,
+            Group::Brush,
+            Group::ToolPresets,
+            Group::BrushFavorites
+        ]
     );
     for bad in [f32::NAN, -10.0, f32::INFINITY, 1e12] {
         l.heights.insert(Group::Color, bad);
@@ -227,7 +266,17 @@ fn bad_stored_values_are_sanitised() {
     let back: DockLayout = serde_json::from_value(json!({"order": ["layers"], "bogus": 1})).unwrap();
     assert_eq!(
         back.order(),
-        vec![Group::Layers, Group::Color, Group::Properties, Group::Character, Group::Navigator, Group::History, Group::Brush, Group::ToolPresets]
+        vec![
+            Group::Layers,
+            Group::Color,
+            Group::Properties,
+            Group::Character,
+            Group::Navigator,
+            Group::History,
+            Group::Brush,
+            Group::ToolPresets,
+            Group::BrushFavorites
+        ]
     );
     let mut ui = serde_json::to_value(crate::state::UiState::default()).unwrap();
     ui.as_object_mut().unwrap().remove("dock");
@@ -664,7 +713,17 @@ fn window_character_opens_its_own_group_and_keeps_properties() {
     let moved = DockLayout { order: vec![Group::Layers, Group::Color], ..Default::default() };
     assert_eq!(
         moved.order(),
-        vec![Group::Layers, Group::Color, Group::Properties, Group::Character, Group::Navigator, Group::History, Group::Brush, Group::ToolPresets]
+        vec![
+            Group::Layers,
+            Group::Color,
+            Group::Properties,
+            Group::Character,
+            Group::Navigator,
+            Group::History,
+            Group::Brush,
+            Group::ToolPresets,
+            Group::BrushFavorites
+        ]
     );
 }
 

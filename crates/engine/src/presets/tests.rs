@@ -373,6 +373,63 @@ fn custom_shapes_join_the_shapes_panel() {
 // ------------------------------------------------------------------ tool presets
 
 #[test]
+fn brush_favorites_follow_the_original_preset_across_rename_and_restart() {
+    let mut s = Session::new();
+    let list = |s: &mut Session| s.execute("tool.presets.list", json!({"favoritesOnly":true})).unwrap()["presets"].clone();
+    let mark = |s: &mut Session, preset: &str, favorite| s.execute("tool.presets.edit", json!({"action":"favorite","preset":preset,"favorite":favorite}));
+    assert_eq!(list(&mut s), json!([]));
+    s.execute("tool.presets.new", json!({"name":"Wet","tool":"Mixer Brush Tool"})).unwrap();
+    s.execute("tool.presets.new", json!({"name":"Ink","tool":"Paint Brush Tool"})).unwrap();
+    s.execute("tool.presets.new", json!({"name":"Blend","tool":"Smudge Tool"})).unwrap();
+    mark(&mut s, "Wet", true).unwrap();
+    mark(&mut s, "Ink", true).unwrap();
+    mark(&mut s, "Blend", true).unwrap();
+    mark(&mut s, "Soft Eraser 60 px", true).unwrap();
+    let rev = s.presets.rev;
+    mark(&mut s, "Ink", true).unwrap();
+    assert_eq!(rev, s.presets.rev);
+    assert!(mark(&mut s, "Radial Gradient", true).is_err());
+    assert!(mark(&mut s, "Missing", true).is_err());
+    assert!(s.execute("tool.presets.edit", json!({"action":"favorite","preset":"Ink","favorite":"no"})).is_err());
+    assert!(s.execute("tool.presets.list", json!({"favoritesOnly":1})).is_err());
+    assert_eq!(rev, s.presets.rev);
+    s.execute("tool.presets.edit", json!({"action":"rename","preset":"Wet","name":"Wet II"})).unwrap();
+    let mut reopened = Session::new();
+    reopened.load_prefs_json(&s.prefs_to_json()).unwrap();
+    assert_eq!(
+        list(&mut reopened),
+        json!([{"name":"Soft Eraser 60 px","tool":"eraser","favorite":true},{"name":"Wet II","tool":"Mixer Brush Tool","favorite":true},
+               {"name":"Ink","tool":"Paint Brush Tool","favorite":true},{"name":"Blend","tool":"Smudge Tool","favorite":true}])
+    );
+    s.execute("tool.presets.edit", json!({"action":"delete","preset":"Wet II"})).unwrap();
+    s.execute("tool.presets.new", json!({"name":"Wet II","tool":"mixerBrush"})).unwrap();
+    mark(&mut s, "Ink", false).unwrap();
+    mark(&mut s, "Blend", false).unwrap();
+    mark(&mut s, "Soft Eraser 60 px", false).unwrap();
+    assert_eq!(list(&mut s), json!([]));
+}
+
+#[test]
+fn brush_favorites_are_local_to_the_user_library() {
+    let mut s = Session::new();
+    s.load_presets_json(json!({"tool_presets":[{"name":"Legacy","tool":"brush","options":{}}]}));
+    assert!(!s.presets.tool_presets[0].favorite);
+    s.execute("tool.presets.edit", json!({"action":"favorite","preset":"Legacy","favorite":true})).unwrap();
+    let out = s.execute("tool.presets.export", json!({})).unwrap();
+    let text = out["text"].as_str().unwrap();
+    assert!(!text.contains("favorite"));
+    s.execute("tool.presets.import", json!({"text":text})).unwrap();
+    assert!(s.presets.tool_presets[0].favorite);
+    assert!(!s.presets.tool_presets[1].favorite);
+    assert_ne!(s.presets.tool_presets[0].name, s.presets.tool_presets[1].name);
+    let mut incoming: Value = serde_json::from_str(text).unwrap();
+    incoming["presets"][0]["favorite"] = json!(true);
+    s.execute("tool.presets.import", json!({"text":incoming.to_string(),"replace":true})).unwrap();
+    assert_eq!(s.presets.tool_presets.len(), 1);
+    assert!(!s.presets.tool_presets[0].favorite);
+}
+
+#[test]
 fn tool_presets_save_filter_select() {
     let mut s = Session::new();
     s.execute("tools.setBrush", json!({"size": 77.0})).unwrap();

@@ -250,6 +250,8 @@ pub struct ToolState {
     pub brush: photocraft_paint::BrushSettings,
     /// Brush presets (built-ins plus user presets; see `brush.presets.*`).
     pub presets: Vec<photocraft_paint::BrushPreset>,
+    /// Explicit brush folders survive removing or moving their last preset.
+    pub named_brush_groups: Vec<String>,
     /// Bumped whenever `presets` changes ([`Session::brush_presets_changed`]); the preset store
     /// syncs when it moves.
     pub presets_rev: u64,
@@ -271,6 +273,7 @@ impl Default for ToolState {
                 ..Default::default()
             },
             presets: photocraft_paint::presets::builtin(),
+            named_brush_groups: Vec::new(),
             presets_rev: 0,
             mixer: Default::default(),
             brush_gesture: None,

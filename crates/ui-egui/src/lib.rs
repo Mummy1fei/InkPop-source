@@ -24,6 +24,7 @@ pub mod analysis_ui;
 pub mod artboard_ui;
 mod brand;
 mod brush_cursor_ui;
+pub(crate) mod brush_library_actions;
 pub mod brush_panel;
 pub mod brush_picker;
 pub mod brush_preview;

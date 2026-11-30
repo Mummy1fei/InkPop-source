@@ -109,7 +109,7 @@ impl eframe::App for Fixture {
             let mut props_ui = ui.new_child(egui::UiBuilder::new().id_salt("v63-panel").max_rect(props));
             props_ui.set_clip_rect(props);
             egui::ScrollArea::vertical().id_salt("v63-outer-scroll").show(&mut props_ui, |ui| {
-                panel(ui, &mut self.items, &mut self.state);
+                panel(ui, &mut self.items, &mut self.state, &mut ImageRecognitionQuality::default());
                 if let Some(operation) = self.state.take_operation() {
                     let result = photocraft_engine::camera_raw_mask_cmds::apply(&self.items, &operation).unwrap();
                     self.state.install_result(&mut self.items, &operation, result);

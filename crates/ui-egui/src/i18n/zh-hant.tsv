@@ -702,6 +702,10 @@
 	Swatches	色票
 	Timeline	時間軸
 	Tool Presets	工具預設集
+	Brush Favorites	筆刷收藏夾
+	Add to Brush Favorites	加入筆刷收藏夾
+	Remove from Brush Favorites	移出筆刷收藏夾
+	Click the star beside a preset in Tool Presets to add it here.	在「工具預設集」中點選預設旁的星號，即可加入收藏夾。
 	Tools	工具
 	About PhotoCraft	關於 PhotoCraft
 	PhotoCraft Website	PhotoCraft 網站
@@ -2472,3 +2476,66 @@ cameraRaw	Blending	混合
 	Precise (CPU)	精細（CPU）
 	Subject Recognition Quality	主體辨識品質
 	Fast	快速
+
+# Brush picker and library menus
+	Brush picker options	筆刷選擇器選項
+	New Brush Preset…	新增筆刷預設集…
+	New Brush Group…	新增筆刷群組…
+	Append Default Brushes	附加預設筆刷
+	Export Selected Brushes…	匯出選取的筆刷…
+	Brush Name	筆刷名稱
+	Brush Stroke	筆刷筆畫
+	Brush Tip	筆刷筆尖
+	Show Additional Preset Information	顯示其他預設集資訊
+	Show Search Bar	顯示搜尋列
+	Show Recent Brushes	顯示最近使用的筆刷
+	Recent Brushes	最近使用的筆刷
+	Convert Legacy Tool Presets	轉換舊版工具預設集
+	Legacy Brushes…	舊版筆刷…
+
+	Brush Group	筆刷群組
+	New Brush Group	新增筆刷群組
+	Convert Tool Presets to Brushes	將工具預設集轉換為筆刷
+	Brush file exceeds 128 MiB.	筆刷檔案超過 128 MiB。
+	Choose a Photoshop .abr brush file.	請選擇 Photoshop 筆刷檔案（.abr）。
+	Choose an InkPop .inkbrushes or Photoshop .abr brush file.	請選擇 InkPop 筆刷檔案（.inkbrushes）或 Photoshop 筆刷檔案（.abr）。
+	Save brushes with the .inkbrushes extension.	請使用 .inkbrushes 副檔名儲存筆刷。
+
+	Ungrouped	未分組
+
+# Brush picker and library menus
+	＋ Create New Mask	＋ 建立新遮色片
+	Color Range	顏色範圍
+	Luminance Range	明度範圍
+	Mask Color Range	顏色範圍
+	Automatic Selection	自動選取
+	Fast prioritizes speed. Precise refines subject edges on the CPU.	快速模式優先考量速度，精細模式使用 CPU 細化主體邊緣。
+	Waiting for cancellation…	正在取消…
+	Selecting…	正在選取…
+	Cancel Selection	取消選取
+	Choose a mask to start a local adjustment.	建立遮色片以開始局部調整。
+	Drag on the preview to place {mask}.	在預覽上拖曳以建立{mask}。
+	Cancel Drawing	取消繪製
+	Edit Mask	編輯遮色片
+	Mask Overlay	顯示覆疊
+	{mask} (base)	{mask}（基礎）
+	Local Adjustments	局部調整
+	Invert Mask	反轉
+
+# Brush picker and library menus
+	Intersection component	交集元件
+	Subtract component	減去元件
+	Finish Drawing	結束繪製
+	Position and Shape	位置與形狀
+	Center X	中心 X
+	Center Y	中心 Y
+	Horizontal Radius	水平半徑
+	Vertical Radius	垂直半徑
+	Lower Limit	下限
+	Upper Limit	上限
+	Click the image to sample a color.	按一下影像以取得顏色樣本。
+	Refine this selection by adding or subtracting a component.	新增或減去元件以細化選取範圍。
+	Drag out from the center to draw an ellipse.	從中心向外拖曳以繪製橢圓。
+	Drag the center to move, the edge to resize, or just outside to rotate.	拖曳中心可移動，拖曳邊緣可縮放，在邊緣外側拖曳可旋轉。
+	Drag in the direction of the gradient.	沿漸層方向拖曳。
+	Drag an endpoint to adjust the gradient or the midpoint to move it.	拖曳端點調整漸層，拖曳中點可移動。

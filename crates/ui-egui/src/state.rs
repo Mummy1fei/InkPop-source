@@ -324,6 +324,11 @@ impl Tool {
     }
     pub fn from_name(s: &str) -> Option<Tool> {
         let n = s.to_ascii_lowercase().replace([' ', '_', '-'], "");
+        match n.trim_end_matches("tool") {
+            "brush" | "paintbrush" => return Some(Tool::Brush),
+            "mixerbrush" => return Some(Tool::MixerBrush),
+            _ => {}
+        }
         Tool::ALL.into_iter().find(|t| {
             let a = format!("{t:?}").to_ascii_lowercase();
             n == a || n == a.replace("marquee", "") || n == t.label().to_ascii_lowercase().replace(' ', "")
@@ -351,6 +356,8 @@ pub struct Panels {
     pub tool_presets: bool,
     #[serde(default)]
     pub tool_presets_floating: bool,
+    #[serde(default)]
+    pub brush_favorites: bool,
     /// Window › Character / Paragraph: the Character | Paragraph dock group (#150).
     #[serde(default)]
     pub character: bool,
@@ -371,6 +378,7 @@ impl Default for Panels {
             brush_floating: false,
             tool_presets: false,
             tool_presets_floating: false,
+            brush_favorites: false,
             character: false,
         }
     }
@@ -771,6 +779,7 @@ impl Default for Extras {
 pub struct DockTabs {
     pub brush: usize,
     pub tool_presets: usize,
+    pub brush_favorites: usize,
     pub properties: usize,
     pub color: usize,
     pub layers: usize,

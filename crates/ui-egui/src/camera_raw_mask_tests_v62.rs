@@ -68,8 +68,10 @@ impl eframe::App for Fixture {
             let panel_rect = Rect::from_min_max(pos2(bounds.right() - 372.0, bounds.top() + 12.0), bounds.max - vec2(12.0, 12.0));
             let mut panel_ui = ui.new_child(egui::UiBuilder::new().id_salt("test-mask-panel").max_rect(panel_rect));
             panel_ui.set_clip_rect(panel_rect);
-            let panel_changed =
-                egui::ScrollArea::vertical().id_salt("test-mask-outer").show(&mut panel_ui, |ui| panel(ui, &mut self.items, &mut self.state)).inner;
+            let panel_changed = egui::ScrollArea::vertical()
+                .id_salt("test-mask-outer")
+                .show(&mut panel_ui, |ui| panel(ui, &mut self.items, &mut self.state, &mut ImageRecognitionQuality::default()))
+                .inner;
             if let Some(operation) = self.state.take_operation() {
                 let result = photocraft_engine::camera_raw_mask_cmds::apply(&self.items, &operation).unwrap();
                 self.state.install_result(&mut self.items, &operation, result);

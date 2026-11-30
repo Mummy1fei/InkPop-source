@@ -39,7 +39,7 @@ impl eframe::App for Fixture {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt("v65-manager").max_rect(props));
             child.set_clip_rect(props);
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(&mut child, |ui| {
-                panel(ui, &mut self.items, &mut self.state);
+                panel(ui, &mut self.items, &mut self.state, &mut ImageRecognitionQuality::default());
             });
             if let Some(operation) = self.state.take_operation() {
                 let result = photocraft_engine::camera_raw_mask_cmds::apply(&self.items, &operation).unwrap();

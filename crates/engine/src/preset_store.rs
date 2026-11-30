@@ -329,6 +329,8 @@ struct IndexFile {
     version: u32,
     /// Group files in display order.
     groups: Vec<String>,
+    /// Explicitly created folders, including folders without any presets.
+    named_groups: Vec<String>,
     /// Built-in presets the user deleted (by name).
     hidden_builtins: Vec<String>,
     /// Every preset's name in library (panel) order; empty when it is the default order.
@@ -620,6 +622,11 @@ impl PresetStore {
     /// Bring the files in line with `presets` (built-ins skipped): write changed groups, delete
     /// removed ones and their unreferenced tips, update the index.
     pub fn sync(&mut self, presets: &[BrushPreset]) {
+        let names = self.index.as_ref().map(|i| i.named_groups.clone()).unwrap_or_default();
+        self.sync_with_groups(presets, &names);
+    }
+
+    fn sync_with_groups(&mut self, presets: &[BrushPreset], named_groups: &[String]) {
         // User presets by group, in first-appearance order.
         let mut order: Vec<(String, Vec<&BrushPreset>)> = Vec::new();
         for p in presets.iter().filter(|p| !p.builtin) {
@@ -674,10 +681,12 @@ impl PresetStore {
             .is_some()
         };
         let order = if builtins_in_order && order == default_order { Vec::new() } else { order };
-        let want = IndexFile { version: 1, groups, hidden_builtins: hidden, order };
-        let same = self.index.as_ref().is_some_and(|i| i.groups == want.groups && i.hidden_builtins == want.hidden_builtins && i.order == want.order);
+        let want = IndexFile { version: 1, groups, named_groups: named_groups.to_vec(), hidden_builtins: hidden, order };
+        let same = self.index.as_ref().is_some_and(|i| {
+            i.named_groups == want.named_groups && i.groups == want.groups && i.hidden_builtins == want.hidden_builtins && i.order == want.order
+        });
         if !same {
-            let empty = want.groups.is_empty() && want.hidden_builtins.is_empty() && want.order.is_empty();
+            let empty = want.named_groups.is_empty() && want.groups.is_empty() && want.hidden_builtins.is_empty() && want.order.is_empty();
             let r = if empty && self.index.is_none() {
                 Ok(())
             } else {
@@ -794,6 +803,13 @@ impl Session {
             let pos: HashMap<String, usize> = order.iter().enumerate().map(|(i, n)| (n.to_lowercase(), i)).collect();
             lib.sort_by_key(|p| pos.get(&p.name.to_lowercase()).copied().unwrap_or(usize::MAX));
         }
+        if let Some(index) = &store.index {
+            for group in &index.named_groups {
+                if !group.is_empty() && !self.tools.named_brush_groups.contains(group) {
+                    self.tools.named_brush_groups.push(group.clone());
+                }
+            }
+        }
         self.preset_store = Some(store);
         // In-memory actions (created before the store finished loading) win on name. Disk-only
         // names are appended. An empty session takes the disk list and does not rewrite it.
@@ -825,7 +841,7 @@ impl Session {
         let actions_rev = self.actions.rev;
         if let Some(st) = self.preset_store.as_mut() {
             if st.synced_rev != Some(rev) {
-                st.sync(&self.tools.presets);
+                st.sync_with_groups(&self.tools.presets, &self.tools.named_brush_groups);
                 st.synced_rev = Some(rev);
             }
             st.sync_actions(&self.actions.list, actions_rev);

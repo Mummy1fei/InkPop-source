@@ -49,6 +49,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("window.toggle.properties", "Properties", &["Window"], None),
     ("window.toggle.color", "Color", &["Window"], Some("F6")),
     ("window.toggle.brushSettings", "Brush Settings", &["Window"], Some("F5")),
+    ("window.toggle.brushFavorites", "Brush Favorites", &["Window"], None),
     ("window.toggle.navigator", "Navigator", &["Window"], None),
     ("window.toggle.toolbar", "Tools", &["Window"], None),
     ("window.toggle.options", "Options", &["Window"], None),
@@ -458,6 +459,15 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
             Ok(json!({"dialog": crate::adjust_dialog::open(app, a).ok_or("no document")?}))
         }
         t if t.starts_with("window.toggle.") => {
+            if t == "window.toggle.brushFavorites" {
+                let g = crate::dock::Group::BrushFavorites;
+                if crate::dock::rail_active(app, g, true) {
+                    *g.shown_mut(&mut app.ui.panels) = false;
+                } else {
+                    crate::dock::reveal(app, g);
+                }
+                return Ok(Value::Null);
+            }
             if t == "window.toggle.brushSettings" && app.ui.dock.is_collapsed(crate::dock::Group::Brush) {
                 crate::dock::reveal(app, crate::dock::Group::Brush);
                 return Ok(Value::Null);
@@ -660,6 +670,7 @@ fn checked(app: &PhotocraftApp, id: &str) -> Option<bool> {
         "window.toggle.toolbar" => p.toolbar,
         "window.toggle.options" => p.options_bar,
         "window.toggle.brushSettings" => p.brush_settings,
+        "window.toggle.brushFavorites" => crate::dock::rail_active(app, crate::dock::Group::BrushFavorites, true),
         _ => return None,
     })
 }
@@ -696,7 +707,11 @@ pub fn is_live(id: &str) -> bool {
 }
 
 /// Commands outside the catalogue that belong right after a catalogue item: `(id, after)`.
-const PLACE_AFTER: &[(&str, &str)] = &[("file.newFromClipboard", "file.new"), ("filter.render.relight", "filter.render.lightingEffects")];
+const PLACE_AFTER: &[(&str, &str)] = &[
+    ("file.newFromClipboard", "file.new"),
+    ("filter.render.relight", "filter.render.lightingEffects"),
+    ("window.toggle.brushFavorites", "window.panel.toolPresets"),
+];
 
 pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {
     // 1) Photoshop's full menu tree, in Photoshop order; live where we implement the command.
