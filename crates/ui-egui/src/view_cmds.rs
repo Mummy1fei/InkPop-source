@@ -13,61 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::PhotocraftApp;
 use crate::state::DialogKind;
 
-/// View › Show flags (Photoshop defaults).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Show {
-    pub layer_edges: bool,
-    pub selection_edges: bool,
-    pub target_path: bool,
-    pub pixel_grid: bool,
-    pub smart_guides: bool,
-    pub brush_preview: bool,
-    pub slices: bool,
-    pub notes: bool,
-    pub mesh: bool,
-    pub edit_pins: bool,
-    pub count: bool,
-    pub canvas_guides: bool,
-    pub artboard_guides: bool,
-}
-
-impl Default for Show {
-    fn default() -> Self {
-        Self {
-            layer_edges: false,
-            selection_edges: true,
-            target_path: true,
-            pixel_grid: true,
-            smart_guides: true,
-            brush_preview: true,
-            slices: true,
-            notes: true,
-            mesh: false,
-            edit_pins: true,
-            count: true,
-            canvas_guides: true,
-            artboard_guides: true,
-        }
-    }
-}
-
-/// View › Snap To targets (snapping itself is the `view.snap` master switch).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SnapTo {
-    pub guides: bool,
-    pub grid: bool,
-    pub layers: bool,
-    pub slices: bool,
-    pub document_bounds: bool,
-}
-
-impl Default for SnapTo {
-    fn default() -> Self {
-        Self { guides: true, grid: true, layers: true, slices: true, document_bounds: true }
-    }
-}
+pub use photocraft_engine::prefs::view::{Show, SnapTo};
 
 /// View-, window- and type-preference state of the shell.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,11 +44,12 @@ pub struct ViewOptions {
 
 impl Default for ViewOptions {
     fn default() -> Self {
+        let settings = photocraft_engine::prefs::view::ViewSettings::default();
         Self {
             screen_mode: "standard".into(),
-            extras: true,
-            show: Show::default(),
-            snap_to: SnapTo::default(),
+            extras: settings.extras,
+            show: settings.show,
+            snap_to: settings.snap_to,
             flip_horizontal: false,
             pixel_aspect: "square".into(),
             pixel_aspect_correction: false,
@@ -442,12 +389,16 @@ fn no_params(p: &Value) -> bool {
 /// `id` isn't ours.
 pub fn invoke(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Value) -> Option<Result<Value, String>> {
     if wraps(id) {
-        return front(app, id, params);
+        return front(app, ctx, id, params);
     }
     if !handles(id) {
         return None;
     }
-    Some(run(app, ctx, id, params))
+    let result = run(app, ctx, id, params);
+    if result.is_ok() && (id == "view.extras" || id.starts_with("view.show.") || id.starts_with("view.snapTo.")) {
+        crate::prefs_ui::remember_view_settings(app);
+    }
+    Some(result)
 }
 
 fn flag_param(p: &Value, cur: bool) -> bool {
@@ -792,7 +743,7 @@ fn default_dir(app: &PhotocraftApp) -> String {
     app.session.active().and_then(|d| d.path.as_deref()).and_then(|p| p.rfind(['/', '\\']).map(|i| p[..i].to_string())).unwrap_or_else(|| ".".into())
 }
 
-fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+fn front(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Value) -> Option<Result<Value, String>> {
     if id == "file.closeAll" || id == "file.closeOthers" {
         // Keep the remaining document's view (views are index-aligned with documents).
         let keep = app.session.active_index().and_then(|i| app.ui.views.get(i).cloned());
@@ -837,7 +788,10 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
                 Err(e) => return Some(Err(e)),
             };
             let linked = (id == "file.placeLinked").then(|| name.clone());
-            Some(app.place_bytes(&name, bytes, linked))
+            Some(app.place_bytes(&name, bytes, linked).and_then(|placed| {
+                app.finish_gui_placement(ctx)?;
+                Ok(placed)
+            }))
         }
         "file.fileInfo" => {
             let info = app.session.execute("file.fileInfo", json!({})).ok()?;

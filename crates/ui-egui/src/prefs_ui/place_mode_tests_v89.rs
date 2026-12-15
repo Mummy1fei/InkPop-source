@@ -60,3 +60,14 @@ fn general_editor_has_place_choice_without_migration_marker_field_v89() {
     assert_eq!(obj["alwaysCreateSmartObjectsWhenPlacing"], false);
     assert_eq!(obj["placeModeVersion"], 1);
 }
+
+#[test]
+fn placement_transform_choice_survives_restart_v143() {
+    let (mut app, store) = stored_app(Some(r#"{"general":{"placeModeVersion":1,"alwaysCreateSmartObjectsWhenPlacing":true}}"#.into()));
+    assert!(!app.session.prefs().general.transform_after_placing);
+    app.run("prefs.set", json!({"path":"general.transformAfterPlacing","value":true})).unwrap();
+    assert_eq!(persist(&mut app, 1.0), None);
+    let (restored, _) = stored_app(store.lock().unwrap().clone());
+    assert!(restored.session.prefs().general.transform_after_placing);
+    assert!(restored.session.prefs().general.always_create_smart_objects_when_placing);
+}

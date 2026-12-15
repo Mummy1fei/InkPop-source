@@ -2,6 +2,8 @@
 
 [更新记录 / Changelog](CHANGELOG.md)
 
+[查看 v148 源码](https://github.com/Mummy1fei/InkPop-source/tree/v2.0-v148)
+
 中文 · [English](README.en.md)
 
 InkPop 基于开源项目 [PhotoCraft v0.5.0](https://github.com/storytold/photocraft/releases/tag/v0.5.0) 开发。该版本发布于 2026 年 10 月 8 日，我们于次日开始开发 InkPop。
@@ -16,7 +18,7 @@ InkPop 面向 Windows，广泛覆盖 Photoshop 常用的绘画和修图流程。
 
 ## Windows 便携版
 
-在本仓库的 Releases 页面下载 Windows x64 便携 ZIP，完整解压后双击 InkPop.exe。首次使用手绘板时，请在手绘板驱动的应用程序设置中手动添加该 InkPop.exe，再启动软件测试压感。
+[下载 Windows x64 便携 ZIP](https://github.com/Mummy1fei/InkPop/releases/download/v2.0-v148/InkPop-V2.0-v148.zip)，完整解压后双击 InkPop.exe。首次使用手绘板时，请在手绘板驱动的应用程序设置中手动添加该 InkPop.exe，再启动软件测试压感。
 
 ## 源码与使用
 

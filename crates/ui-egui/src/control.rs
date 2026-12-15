@@ -791,9 +791,14 @@ fn dispatch(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlRequest) 
 
 fn scoped_place(app: &mut PhotocraftApp, ctx: &egui::Context, params: &Value) -> Result<Value, String> {
     let object = params.as_object().ok_or("placement params must be an object")?;
-    if object.keys().any(|key| key != "path") {
-        return Err("placement accepts only `path`".into());
+    if object.keys().any(|key| key != "path" && key != "followPreferences") {
+        return Err("placement accepts only `path` and `followPreferences`".into());
     }
+    let follow_preferences = match object.get("followPreferences") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err("followPreferences must be a boolean".into()),
+    };
     let path = object.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()).ok_or("missing `path`")?;
     if app.session.active().is_none() {
         return Err("placement requires an open document".into());
@@ -805,7 +810,12 @@ fn scoped_place(app: &mut PhotocraftApp, ctx: &egui::Context, params: &Value) ->
     // dispatch an ambient file command or read a path directly from this crate.
     let (name, bytes) = app.services.automation_read.as_mut().ok_or("automation read authority is not configured")?(path)?;
     let placed = app.place_bytes(&name, bytes, None)?;
-    crate::transform_tool::begin_placed(app, ctx)?;
+    if follow_preferences {
+        app.finish_gui_placement(ctx)?;
+    } else {
+        // app.place historically promises a transform even with default GUI preferences.
+        crate::transform_tool::begin_placed(app, ctx)?;
+    }
     Ok(json!({"placed":placed,"transform":app.ui.transform}))
 }
 

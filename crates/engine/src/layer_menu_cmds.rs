@@ -1,7 +1,7 @@
 //! Layer menu remnants: Layer Mask › Apply / From Transparency / Hide Selection, Mask All
 //! Objects, Matting, Smart Objects › Stack Mode and Reveal in Finder, Layer Style › Blending
-//! Options / Global Light / Create Layer / Scale Effects, Layer Content Options, and exporting
-//! just the active layer (Quick Export as PNG, Export As).
+//! Options / Global Light / Create Layer / Scale Effects, Layer Content Options, and layer
+//! export (Quick Export as PNG, Export As).
 
 use photocraft_algo::selection::Region;
 use photocraft_color::{BlendMode, ColorMode};
@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, layer_param};
 use crate::{EngineError, Result, Session};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod quick_png;
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
@@ -636,6 +639,10 @@ fn content_options(s: &mut Session, _: &Value) -> Result<Value> {
 /// one-layer document — what Export As does for a layer.
 pub fn layer_document(doc: &Document, id: LayerId) -> Result<Document> {
     let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+    isolated_layer_document(doc, l)
+}
+
+fn isolated_layer_document(doc: &Document, l: &Layer) -> Result<Document> {
     let mut alone = l.clone();
     alone.visible = true;
     alone.blend = if alone.is_group() { BlendMode::PassThrough } else { BlendMode::Normal };
@@ -693,6 +700,17 @@ fn export_layer(s: &mut Session, p: &Value, cmd: &str, png_only: bool) -> Result
     let out = photocraft_io::export(&ldoc, path, &Default::default()).map_err(|e| other(e.to_string()))?;
     write_file(path, &out.bytes)?;
     Ok(json!({"path": path, "bytes": out.bytes.len(), "width": ldoc.size.width, "height": ldoc.size.height, "warnings": out.warnings}))
+}
+
+fn quick_export_png(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "layer.quickExportAsPng";
+    if p.get("layers").is_none() && p.get("directory").is_none() {
+        return export_layer(s, p, CMD, true);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    return quick_png::export(s, p, CMD);
+    #[cfg(target_arch = "wasm32")]
+    Err(other("writing files needs the desktop app"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -776,12 +794,14 @@ pub fn specs() -> Vec<CommandSpec> {
             run: content_options,
             journal: false,
         },
-        spec!("layer.quickExportAsPng", "Quick Export as PNG", ["Layer"], r##"{"layer":id?,"path":text}"##, has_layer, |s, p| export_layer(
-            s,
-            p,
+        spec!(
             "layer.quickExportAsPng",
-            true
-        )),
+            "Quick Export as PNG",
+            ["Layer"],
+            r##"{"layer":id?,"path":text} or {"layers":[id,…],"directory":text} (one uniquely named PNG per layer; returns files and failures)"##,
+            has_layer,
+            quick_export_png
+        ),
         spec!(
             "layer.exportAs",
             "Export As…",

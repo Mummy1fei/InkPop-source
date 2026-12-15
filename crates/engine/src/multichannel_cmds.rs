@@ -75,9 +75,10 @@ fn flattened_planes(doc: &Document) -> Vec<Vec<f32>> {
             }
         }
     } else {
-        let buf = photocraft_compose::flatten(doc).over_background([1.0, 1.0, 1.0]);
+        let buf = photocraft_compose::flatten(doc).into_over_background([1.0, 1.0, 1.0]);
+        let mut v = vec![0.0; fmt.channels()];
         for p in &buf.px {
-            let v = photocraft_raster::from_rgba(&fmt, *p);
+            photocraft_raster::from_rgba_into(&fmt, *p, &mut v);
             for (c, plane) in planes.iter_mut().enumerate() {
                 plane.push(v[c]);
             }

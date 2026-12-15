@@ -89,8 +89,8 @@ impl Surface {
     /// Mutable access to a tile, allocating it (filled with the default pixel) or un-sharing it.
     pub fn tile_mut(&mut self, c: TileCoord) -> &mut Tile {
         let fmt = self.format;
-        let dp = self.default_pixel.clone();
-        let arc = self.tiles.entry(c).or_insert_with(|| Arc::new(Tile::filled(&fmt, &dp)));
+        let dp = self.default_pixel.as_ref();
+        let arc = self.tiles.entry(c).or_insert_with(|| Arc::new(Tile::filled(&fmt, dp)));
         Arc::make_mut(arc)
     }
 
@@ -140,9 +140,9 @@ impl Surface {
 
     /// Drop tiles that are entirely the default pixel.
     pub fn prune(&mut self) {
-        let dp = self.default_pixel.clone();
+        let dp = self.default_pixel.as_ref();
         let bpp = dp.len();
-        self.tiles.retain(|_, t| t.data.chunks_exact(bpp).any(|px| px != &*dp));
+        self.tiles.retain(|_, t| t.data.chunks_exact(bpp).any(|px| px != dp));
     }
 
     #[inline]
@@ -402,9 +402,15 @@ impl Surface {
     /// pixel), so they can be edited elsewhere, e.g. in parallel: `Arc::unwrap_or_clone` copies a
     /// tile only if an undo snapshot still shares it. Give them back with [`Surface::put_tiles`].
     pub fn take_tiles(&mut self, r: Rect) -> Vec<(TileCoord, Arc<Tile>)> {
+        self.take_tiles_at(r.tiles())
+    }
+
+    /// Take a set of distinct tile coordinates without allocating its bounding rectangle.
+    pub fn take_tiles_at(&mut self, coordinates: impl IntoIterator<Item = TileCoord>) -> Vec<(TileCoord, Arc<Tile>)> {
         let fmt = self.format;
         let mut blank: Option<Arc<Tile>> = None;
-        r.tiles()
+        coordinates
+            .into_iter()
             .map(|c| {
                 let t = self.tiles.remove(&c).unwrap_or_else(|| blank.get_or_insert_with(|| Arc::new(Tile::filled(&fmt, &self.default_pixel))).clone());
                 (c, t)
@@ -642,6 +648,19 @@ mod tests {
     use super::*;
     use photocraft_color::PixelFormat;
     use proptest::prelude::*;
+
+    #[test]
+    fn repeated_writes_preserve_nonzero_default_and_shared_tiles() {
+        let bg = [1.0, 0.0, 0.0, 1.0];
+        let mut surface = Surface::with_default(PixelFormat::RGBA16, &bg);
+        surface.write_pixel(-1, 1, &[0.0; 4]);
+        let snapshot = surface.clone();
+        surface.write_pixel(-1, 1, &bg);
+        assert_eq!(surface.rgba(-2, 1), bg);
+        assert_eq!(snapshot.rgba(-1, 1), [0.0; 4]);
+        surface.prune();
+        assert_eq!(surface.tile_count(), 0);
+    }
 
     #[test]
     fn from_rgba_into_matches_from_rgba() {

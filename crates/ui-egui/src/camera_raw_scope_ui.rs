@@ -364,17 +364,23 @@ fn context_menu(response: &egui::Response, has_selection: bool, view: &mut Camer
 }
 
 fn context(ui: &mut egui::Ui, has_selection: bool, view: &mut CameraRawScopeState) {
-    crate::camera_raw_ui::square_checkbox(ui, &mut view.lab, tl!("Show Lab Color Readouts"));
-    crate::camera_raw_ui::square_checkbox(ui, &mut view.vectorscope, tl!("Show Vectorscope"));
+    let mut hover = crate::native_popup_ui::RowHover::new(ui);
+    let mut checkbox = |value: &mut bool, label: &str| {
+        let response = crate::camera_raw_ui::square_checkbox(ui, value, label);
+        hover.row(&response, response.rect, true);
+    };
+    checkbox(&mut view.lab, tl!("Show Lab Color Readouts"));
+    checkbox(&mut view.vectorscope, tl!("Show Vectorscope"));
     if view.vectorscope {
         if has_selection {
-            crate::camera_raw_ui::square_checkbox(ui, &mut view.selected_region, tl!("Show Selected Region"));
+            checkbox(&mut view.selected_region, tl!("Show Selected Region"));
         }
-        crate::camera_raw_ui::square_checkbox(ui, &mut view.red_right, tl!("Show Red at 3 o'clock"));
+        checkbox(&mut view.red_right, tl!("Show Red at 3 o'clock"));
         let mut skin = !view.hide_skin_line;
-        crate::camera_raw_ui::square_checkbox(ui, &mut skin, tl!("Show Skin Tone Indicator"));
+        checkbox(&mut skin, tl!("Show Skin Tone Indicator"));
         view.hide_skin_line = !skin;
     }
+    hover.paint(ui, ui.id().with((has_selection, view.vectorscope)), 3.0, Tokens::get(ui.ctx()).hover);
 }
 
 fn graph(ui: &mut egui::Ui, d: &mut CameraRawDialog, view: &mut CameraRawScopeState, height: f32) {

@@ -728,6 +728,21 @@ fn optical_kerning_tightens_open_pairs() {
     }
 }
 
+#[test]
+fn optical_spacing_survives_color_run_boundaries_v141() {
+    use photocraft_doc::text::Kerning;
+    let mut e = TextEngine::new();
+    let style = CharStyle { size_pt: 100.0, kerning: Kerning::Optical, ..Default::default() };
+    let red = CharStyle { color: Color::rgb(1.0, 0.0, 0.0), ..style.clone() };
+    let plain = e.layout(&styled("AVAV", style.clone()), 72.0);
+    let split = e.layout(&runs_of("AVAV", &[(1, style.clone()), (2, red), (1, style)]), 72.0);
+    assert_eq!(plain.glyphs.len(), 4);
+    assert_eq!(split.glyphs.len(), 4);
+    for (a, b) in plain.glyphs.iter().zip(&split.glyphs) {
+        assert!((a.x - b.x).abs() < 1e-3);
+    }
+}
+
 /// A mode change splits shaping runs: the pairs on both sides of a manually kerned character
 /// lose their automatic kerning (Photoshop renders it the same way).
 #[test]

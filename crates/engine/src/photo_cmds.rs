@@ -657,6 +657,7 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
     if ghost_base.is_some_and(|g| g >= srcs.len()) {
         return Err(bad(cmd, "`ghostBase` is an image index"));
     }
+    drop(srcs);
     let refs: Vec<&[[f32; 4]]> = imgs.iter().map(Vec::as_slice).collect();
     let merged = hdr::merge(
         w,
@@ -669,9 +670,10 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
             response: None,
         },
     );
+    drop(imgs);
     let mode = p.get("mode").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))).unwrap_or_else(|| "32".into());
     let (depth, mut px) = match mode.as_str() {
-        "32" => (SampleType::F32, merged.px.clone()),
+        "32" => (SampleType::F32, merged.px),
         "16" | "8" => {
             let method = p.get("method").and_then(Value::as_str).unwrap_or("localAdaptation");
             let f = |k: &str, d: f64| p.get(k).and_then(Value::as_f64).unwrap_or(d) as f32;
@@ -693,7 +695,7 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
                 "equalizeHistogram" => ToneMethod::EqualizeHistogram,
                 other => return Err(bad(cmd, format!("unknown method `{other}` (localAdaptation|exposureGamma|highlightCompression|equalizeHistogram)"))),
             };
-            let mut v = merged.px.clone();
+            let mut v = merged.px;
             hdr::tone_map(&mut v, w, h, &tm);
             (if mode == "16" { SampleType::U16 } else { SampleType::U8 }, v)
         }
@@ -705,13 +707,7 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
     let mut doc = Document::new(format!("Untitled_HDR{}", s.documents().len() + 1), Size::new(w as u32, h as u32), ColorMode::Rgb, depth);
     doc.icc_profile = if depth == SampleType::F32 { Some(photocraft_cms::builtin::Builtin::LinearSrgb.profile().to_bytes()) } else { icc };
     let fmt = doc.pixel_format();
-    let n = fmt.channels();
-    let mut data = vec![0.0f32; w * h * n];
-    for (q, o) in px.iter().zip(data.chunks_exact_mut(n)) {
-        photocraft_raster::from_rgba_into(&fmt, *q, o);
-    }
-    let mut surf = Surface::new(fmt);
-    surf.write_region(area, &data);
+    let surf = photocraft_compose::Buffer { rect: area, px }.to_surface(fmt, area);
     doc.layers.push(Layer::new("Background", LayerContent::Raster(surf)));
     let idx = s.add_document(doc, None);
     let ev0 = exposures[order[0]];

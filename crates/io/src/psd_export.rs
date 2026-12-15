@@ -246,7 +246,7 @@ impl Ex {
         let depth = psd_depth(self.fmt.sample);
         ChannelData::encode(id, self.compression(), plane, w, h, depth, self.version)
             .or_else(|_| ChannelData::encode(id, Compression::Raw, plane, w, h, depth, self.version))
-            .unwrap_or(ChannelData { id, compression: Some(Compression::Raw), data: plane.to_vec() })
+            .unwrap_or_else(|_| ChannelData { id, compression: Some(Compression::Raw), data: plane.to_vec() })
     }
 
     fn empty_channels(&self) -> Vec<ChannelData> {
@@ -264,7 +264,19 @@ impl Ex {
         if r.is_empty() {
             return (PsdRect::default(), self.empty_channels());
         }
+        let (w, h) = (r.width() as usize, r.height() as usize);
         let mut bytes = s.to_interleaved(r);
+        if self.fmt.mode == ColorMode::Rgb && self.fmt.sample == SampleType::U8 {
+            // Gather one channel and immediately compress it on the same worker. Small
+            // layers cost less to encode inline than to start a thread for each channel.
+            let encode = |(c, id): (usize, i16)| {
+                let plane: Vec<u8> = bytes.as_chunks::<4>().0.iter().map(|p| p[c]).collect();
+                self.encode(id, &plane, w, h)
+            };
+            let channels = [(3, -1), (0, 0), (1, 1), (2, 2)];
+            let encoded = if bytes.len() < 256 * 1024 { channels.into_iter().map(encode).collect() } else { crate::pixels::par_map(channels.to_vec(), encode) };
+            return (to_psd_rect(r), encoded);
+        }
         if self.fmt.mode == ColorMode::Lab && self.fmt.sample == SampleType::U16 {
             crate::pixels::lab16_chroma(&mut bytes, self.cc + 1, false);
         }
@@ -272,7 +284,6 @@ impl Ex {
         invert.push(false);
         let planes = deinterleave(&bytes, self.cc + 1, self.fmt.sample, &invert);
         drop(bytes);
-        let (w, h) = (r.width() as usize, r.height() as usize);
         // Alpha (-1) first, then the colour channels; each compressed on its own thread.
         let order: Vec<(i16, &Vec<u8>)> =
             std::iter::once((-1, &planes[self.cc])).chain(planes.iter().take(self.cc).enumerate().map(|(c, p)| (c as i16, p))).collect();
@@ -976,11 +987,28 @@ fn merged_planes(doc: &Document, fmt: &PixelFormat, cmyk: bool, matte: bool) -> 
         });
         translucent |= band.px.iter().any(|p| p[3] < 1.0);
         let start = (band.rect.y0 - canvas.y0) as usize * w;
+        if fmt.mode == ColorMode::Rgb && sample == SampleType::U8 {
+            // Write directly into the final four planes. Opaque pixels need no
+            // white matte, which is the usual case for a finished painting.
+            let encode = |(c, dst): (usize, &mut [u8])| {
+                for (out, p) in dst[start..start + band.px.len()].iter_mut().zip(&band.px) {
+                    let v = if matte && c < 3 && p[3] != 1.0 { crate::pixels::matte(p[c], p[3], 1.0) } else { p[c] };
+                    *out = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            };
+            let channels = planes.chunks_exact_mut(plane).enumerate();
+            if band.px.len() < 65536 {
+                channels.for_each(encode);
+            } else {
+                crate::pixels::par_map(channels.collect(), encode);
+            }
+            return Ok(());
+        }
         // Converted and encoded on all cores, then copied into each plane.
         let parts = crate::pixels::par_map(crate::pixels::bands(band.px.len()), |range| {
             // The composite came through the document's CMYK profile: convert back through it too.
             photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
-                let mut out: Vec<Vec<u8>> = vec![Vec::with_capacity(range.len() * bps); cc + 1];
+                let mut out: Vec<Vec<u8>> = (0..=cc).map(|_| Vec::with_capacity(range.len() * bps)).collect();
                 let mut v = [0.0f32; 5];
                 for p in &band.px[range.clone()] {
                     photocraft_raster::from_rgba_into(fmt, *p, &mut v);

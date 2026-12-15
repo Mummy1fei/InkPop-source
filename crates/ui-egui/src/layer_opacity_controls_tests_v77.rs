@@ -4,18 +4,33 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 fn scene(kind: ThemeKind, depth: u32) -> Harness<'static, PhotocraftApp> {
+    scene_with_control(kind, depth, false)
+}
+
+fn scene_with_control(kind: ThemeKind, depth: u32, popup: bool) -> Harness<'static, PhotocraftApp> {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"width":64,"height":48,"depth":depth})).unwrap();
     app.run("gradient.fill.create", json!({"from":[0,0],"to":[64,0]})).unwrap();
     let mut h = Harness::builder().with_size(vec2(320.0, 220.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, app: &mut PhotocraftApp| {
+        move |ui, app: &mut PhotocraftApp| {
             if !ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
                 return;
             }
             let st = app.session.active().unwrap();
+            let document = st.doc.id;
             let layer = st.doc.layer(st.active_layer.unwrap()).unwrap().clone();
             for (field, label, value) in [("opacity", "Opacity", layer.opacity), ("fill", "Fill", layer.fill_opacity)] {
-                let r = layer_opacity_control(app, ui, layer.id, field, label, value);
+                let r = if popup {
+                    let (r, params) = layer_percentage_edit(ui, Some(document), layer.id, field, value, |ui, percent| {
+                        widgets::percentage_field(ui, percent, 0.0..=100.0, 66.0, label)
+                    });
+                    if let Some(params) = params {
+                        app.run("layer.setProps", params).unwrap();
+                    }
+                    r
+                } else {
+                    layer_opacity_control(app, ui, layer.id, field, label, value)
+                };
                 ui.data_mut(|d| d.insert_temp(egui::Id::new(("track-v77", field)), r.rect));
             }
         },
@@ -24,6 +39,35 @@ fn scene(kind: ThemeKind, depth: u32) -> Harness<'static, PhotocraftApp> {
     PhotocraftApp::setup_context(&h.ctx, kind);
     h.run_steps(3);
     h
+}
+
+#[test]
+fn layers_percentage_popups_update_live_and_undo_each_drag_once() {
+    for kind in [ThemeKind::Studio, ThemeKind::StudioLight] {
+        let mut h = scene_with_control(kind, 8, true);
+        for (field, label, popup_label) in [("opacity", "Opacity", "Opacity options"), ("fill", "Fill", "Fill options")] {
+            let history = h.state().session.active().unwrap().history.past_len();
+            h.get_by_label(popup_label).click();
+            h.run_steps(3);
+            let rect = h.get_by_label(label).rect();
+            h.drag_at(at(rect, 1.0));
+            h.run_steps(1);
+            for fraction in [0.78, 0.49, 0.23] {
+                h.hover_at(at(rect, fraction));
+                h.run_steps(2);
+                assert!((value(&h, field) - fraction).abs() < 0.015, "{kind:?}/{field}: live value {}", value(&h, field));
+            }
+            h.drop_at(at(rect, 0.0));
+            h.run_steps(2);
+            assert_eq!(value(&h, field), 0.0);
+            assert_eq!(h.state().session.active().unwrap().history.past_len(), history + 1);
+            h.key_press(egui::Key::Escape);
+            h.run_steps(2);
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+            h.run_steps(2);
+            assert_eq!(value(&h, field), 1.0);
+        }
+    }
 }
 
 fn value(h: &Harness<'_, PhotocraftApp>, field: &str) -> f32 {

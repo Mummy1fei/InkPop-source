@@ -7,12 +7,12 @@
 //! buffer is sparse and compositing always starts from the pre-stroke pixels, strokes can be fed in
 //! chunks and re-composited incrementally for interactive painting (see [`StrokeRenderer`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use photocraft_color::{BlendMode, PixelFormat};
-use photocraft_geom::Rect;
-use photocraft_raster::{Surface, from_rgba_into, to_rgba};
+use photocraft_geom::{Rect, TILE_SIZE, TileCoord};
+use photocraft_raster::{Surface, Tile, from_rgba_into, to_rgba};
 
 use crate::brush::{BrushSettings, MaskMode, Pattern, TipShape};
 use crate::dynamics::DabGenerator;
@@ -249,10 +249,10 @@ impl BrushContext {
             }
             None => (0, 1.0, 1.0, 1.0),
         };
-        for yy in 0..h {
+        let raster_row = |(yy, row): (usize, &mut [f32])| {
             let y = rect.y0 + yy as i32;
             let dy = y as f32 + 0.5 - cy;
-            for xx in 0..w {
+            for (xx, sample) in row.iter_mut().enumerate() {
                 let x = rect.x0 + xx as i32;
                 let dx = x as f32 + 0.5 - cx;
                 // To y-up, project, rotate by -angle, flip.
@@ -298,9 +298,20 @@ impl BrushContext {
                 if wet {
                     val *= 0.5 + 0.5 * smoothstep(0.5, 1.0, rn);
                 }
-                out[yy * w + xx] = val * d.alpha;
+                *sample = val * d.alpha;
             }
+        };
+        if w == 0 {
+            return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if out.len() >= 128 * 1024 {
+            use rayon::prelude::*;
+            // Use contiguous row batches to amortise worker scheduling and keep dab order.
+            out.par_chunks_exact_mut(w).enumerate().with_min_len((32 * 1024 / w).max(1)).for_each(raster_row);
+            return;
+        }
+        out.chunks_exact_mut(w).enumerate().for_each(raster_row);
     }
 
     /// One dab's dense footprint (for the sequential retouch tools).
@@ -784,6 +795,18 @@ impl StrokeRenderer {
         if let Some(a) = a_idx {
             src[a] = b.color[3];
         }
+        if fmt == PixelFormat::RGBA8
+            && pre.format() == fmt
+            && b.mode == BlendMode::Normal
+            && !b.erase
+            && !lock_transparency
+            && selection.is_none()
+            && !self.per_dab_color
+            && self.dual.is_none()
+        {
+            let damage = self.composite_rgba8(pre, target, &keys, bounds, opacity, [src[0], src[1], src[2], src[3]]);
+            return if all { bounds } else { damage };
+        }
         let mut dmg = Rect::EMPTY;
         let mut region = Vec::new();
         for (tx, ty) in keys {
@@ -851,6 +874,113 @@ impl StrokeRenderer {
         }
         if all { bounds } else { dmg }
     }
+
+    /// The RGB8 Normal stroke needs no colour transform or dense float copy of the region.
+    fn composite_rgba8(&self, pre: &Surface, target: &mut Surface, keys: &[(i32, i32)], bounds: Rect, opacity: f32, src: [f32; 4]) -> Rect {
+        let mut damage = Rect::EMPTY;
+        let blend = RgbaStroke {
+            default: [pre.default_bytes()[0], pre.default_bytes()[1], pre.default_bytes()[2], pre.default_bytes()[3]],
+            src,
+            opacity,
+            opaque: (src[3] == 1.0).then(|| src.map(encode_byte)),
+            texture: (self.ctx.texture.is_some() && !self.ctx.brush.texture.each_tip).then_some(&self.ctx),
+        };
+        let mut regions: BTreeMap<TileCoord, Vec<RgbaCoverage<'_>>> = BTreeMap::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let parallel = keys.len() >= 40;
+        #[cfg(target_arch = "wasm32")]
+        let parallel = false;
+        for &(tx, ty) in keys {
+            let Some(tile) = self.cov.tiles.get(&(tx, ty)) else { continue };
+            let cov_rect = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE);
+            let tr = cov_rect.intersect(&bounds);
+            if tr.is_empty() {
+                continue;
+            }
+            // Coverage tiles divide the raster tile grid, including for negative coordinates.
+            let coord = TileCoord::containing(tr.x0, tr.y0);
+            let region = RgbaCoverage { rect: tr, row_offset: (tr.y0 - cov_rect.y0) as usize, col_offset: (tr.x0 - cov_rect.x0) as usize, values: &tile.cov };
+            if parallel {
+                regions.entry(coord).or_default().push(region);
+            } else {
+                blend.tile(target.tile_mut(coord), pre.tile(coord), &[region]);
+            }
+            damage = damage.union(&tr);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if parallel {
+            use rayon::prelude::*;
+            // Export just the dirty raster tiles. Each worker writes a disjoint tile even when
+            // separate coverage tiles land in that raster tile.
+            let tiles: Vec<_> = target
+                .take_tiles_at(regions.keys().copied())
+                .into_par_iter()
+                .zip(regions.into_values().collect::<Vec<_>>())
+                .map(|((coord, mut tile), areas)| {
+                    blend.tile(Arc::make_mut(&mut tile), pre.tile(coord), &areas);
+                    (coord, tile)
+                })
+                .collect();
+            target.put_tiles(tiles);
+        }
+        damage
+    }
+}
+
+struct RgbaCoverage<'a> {
+    rect: Rect,
+    row_offset: usize,
+    col_offset: usize,
+    values: &'a [f32],
+}
+
+struct RgbaStroke<'a> {
+    default: [u8; 4],
+    src: [f32; 4],
+    opacity: f32,
+    opaque: Option<[u8; 4]>,
+    texture: Option<&'a BrushContext>,
+}
+
+fn encode_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+impl RgbaStroke<'_> {
+    fn tile(&self, target: &mut Tile, original: Option<&Arc<Tile>>, regions: &[RgbaCoverage<'_>]) {
+        let original = original.map(|tile| tile.bytes().as_chunks::<4>().0);
+        let target = target.bytes_mut().as_chunks_mut::<4>().0;
+        for region in regions {
+            let tr = region.rect;
+            let tile_x = tr.x0.rem_euclid(TILE_SIZE) as usize;
+            let tile_y = tr.y0.rem_euclid(TILE_SIZE) as usize;
+            let width = tr.width() as usize;
+            for (row, y) in (tile_y..).take(tr.height() as usize).enumerate() {
+                let start = y * TILE_SIZE as usize + tile_x;
+                let cov_start = (region.row_offset + row) * COV_TILE as usize + region.col_offset;
+                let cov_row = &region.values[cov_start..cov_start + width];
+                for (column, (dst, &coverage)) in target[start..start + width].iter_mut().zip(cov_row).enumerate() {
+                    let mut k = 0.;
+                    if coverage > 0.0 || coverage.is_nan() {
+                        let mask = self.texture.map_or(coverage, |ctx| ctx.stroke_mask(coverage, None, tr.x0 + column as i32, tr.y0 + row as i32));
+                        k = (mask * self.opacity).min(1.0);
+                        if let (true, Some(full)) = (k == 1.0, self.opaque) {
+                            *dst = full;
+                            continue;
+                        }
+                    }
+                    let old = original.map_or(self.default, |pixels| pixels[start + column]);
+                    if k <= 0.0 {
+                        *dst = old;
+                        continue;
+                    }
+                    let mut rgba = old.map(|byte| f32::from(byte) / 255.0);
+                    over_native(&PixelFormat::RGBA8, &mut rgba, &self.src, k, false);
+                    *dst = rgba.map(encode_byte);
+                }
+            }
+        }
+    }
 }
 
 /// Render a whole stroke onto `target` (one-shot). Returns the damaged rectangle.
@@ -883,6 +1013,10 @@ mod texture_tests_v56;
 #[cfg(test)]
 #[path = "sampled_dab_bounds_tests_v76.rs"]
 mod sampled_dab_bounds_tests_v76;
+
+#[cfg(test)]
+#[path = "large_brush_tests.rs"]
+mod large_brush_tests;
 
 #[cfg(test)]
 mod covered_regions_tests {

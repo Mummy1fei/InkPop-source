@@ -216,7 +216,7 @@ fn apply(app: &mut PhotocraftApp, p: [f64; 2]) -> [f64; 2] {
         app.prefs_rt.snap_lines.clear();
         return p;
     }
-    let (out, lines) = match &snap.gesture {
+    let (mut out, mut lines) = match &snap.gesture {
         Gesture::Point | Gesture::Guide => snap.targets.snap_point(p, tol),
         Gesture::Move { rect } | Gesture::TransformMove { rect } => {
             let d = [p[0] - snap.start[0], p[1] - snap.start[1]];
@@ -226,6 +226,22 @@ fn apply(app: &mut PhotocraftApp, p: [f64; 2]) -> [f64; 2] {
             ([p[0] + adj[0], p[1] + adj[1]], lines)
         }
     };
+    if snap.gesture == Gesture::Point
+        && app.ui.tool == Tool::RectMarquee
+        && app.ui.transform.is_none()
+        && app.drag.as_ref().is_none_or(|drag| drag.sel_move.is_none() && !drag.reposition)
+        && let Some(state) = app.session.active()
+    {
+        // A corner already at or past an image edge must still cover that edge,
+        // even with guides enabled and document-bound snapping turned off.
+        let limits = [f64::from(state.doc.size.width), f64::from(state.doc.size.height)];
+        for (axis, end) in limits.into_iter().enumerate() {
+            if (p[axis] <= 0.0 && out[axis] > 0.0) || (p[axis] >= end && out[axis] < end) {
+                out[axis] = p[axis];
+                lines.retain(|line| line.vertical != (axis == 0));
+            }
+        }
+    }
     app.prefs_rt.snap_lines = lines;
     out
 }

@@ -1,4 +1,5 @@
 use super::*;
+use photocraft_algo::camera_raw::{FilmSimulation, LensBokeh};
 use photocraft_algo::camera_raw_color::RgbSpace;
 use photocraft_algo::camera_raw_masks::{LocalAdjustment, MaskShape};
 use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
@@ -65,8 +66,44 @@ fn native_raw_psd_roundtrip_preserves_full_settings_order_flags_and_cached_pixel
         mask: MaskShape::Radial { center: [0.5, 0.5], radius: [0.25, 0.3], feather: 0.5, rotation: 23.0 },
         ..Default::default()
     });
+    let optics = CameraRaw {
+        optics_distortion: 42.0,
+        optics_vignette: -27.0,
+        film_color_shift: 53.0,
+        film_halation: 17.0,
+        lens_bloom: 17.0,
+        lens_streak: 17.0,
+        glow_radius: 41.0,
+        glow_threshold: 87.0,
+        lens_blur_enabled: true,
+        lens_blur_amount: 65.0,
+        lens_blur_focus_x: 23.0,
+        lens_blur_focus_y: 82.0,
+        lens_blur_focus_range: 37.0,
+        lens_blur_bokeh: LensBokeh::Octagon,
+        lens_blur_highlights: 28.0,
+        ..base.clone()
+    };
+    assert!(crate::smart_map::item_for_filter(&raw(&optics)).is_err(), "custom controls use the complete native filter stack");
+    let velvia = CameraRaw { film_simulation: FilmSimulation::Velvia50, film_simulation_amount: 72.0, ..base.clone() };
+    let provia = CameraRaw {
+        film_simulation: FilmSimulation::Provia100F,
+        film_simulation_amount: 46.0,
+        film_tone_amount: 85.0,
+        film_color_amount: 56.0,
+        film_fade: 32.0,
+        film_warmth: -30.0,
+        film_highlight_softness: 75.0,
+        ..lut.clone()
+    };
+    let new_stocks: Vec<_> = FilmSimulation::STOCKS
+        .iter()
+        .copied()
+        .filter(|stock| !matches!(stock, FilmSimulation::Velvia50 | FilmSimulation::Provia100F))
+        .map(|film_simulation| CameraRaw { film_simulation, film_simulation_amount: 37.0, ..base.clone() })
+        .collect();
     for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
-        for params in [&base, &output, &working, &lut, &local] {
+        for params in [&base, &output, &working, &lut, &local, &optics, &velvia, &provia].into_iter().chain(&new_stocks) {
             let mut filters = vec![raw(params), raw(&CameraRaw { exposure: -0.4, ..Default::default() })];
             filters.get_mut(1).unwrap().visible = false;
             filters.get_mut(1).unwrap().opacity = 0.35;
@@ -137,16 +174,21 @@ fn changed_standard_filter_placement_or_source_invalidates_native_supplement_v78
 fn malformed_oversized_and_invalid_native_payloads_warn_and_keep_standard_psd_filters_v78() {
     let original = fixture(SampleType::U8, vec![raw(&CameraRaw { exposure: 0.75, ..Default::default() })]);
     let (_, file) = roundtrip(&original);
-    let saved = file.layers().first().unwrap().block(KEY).unwrap().data.clone();
-    let mut unknown_version: Value = serde_json::from_slice(&saved).unwrap();
+    let saved = &file.layers().first().unwrap().block(KEY).unwrap().data;
+    // Changes in the settings JSON can change whether the PSD needs a pad byte.
+    let json = if saved.len().is_multiple_of(2) { saved.strip_suffix(&[0]).unwrap_or(saved) } else { saved };
+    let payload: Value = serde_json::from_slice(json).unwrap();
+    let mut unknown_version = payload.clone();
     unknown_version[0] = json!(99);
-    let mut invalid_lut: Value = serde_json::from_slice(&saved).unwrap();
+    let mut invalid_lut = payload.clone();
     invalid_lut[5][0]["params"]["colorLookup"]["size"] = json!(usize::MAX);
-    let mut too_many_filters: Value = serde_json::from_slice(&saved).unwrap();
+    let mut too_many_filters = payload.clone();
     too_many_filters[5] = json!(vec![too_many_filters[5][0].clone(); MAX_FILTERS + 1]);
-    let mut invalid_masks: Value = serde_json::from_slice(&saved).unwrap();
+    let mut invalid_masks = payload.clone();
     invalid_masks[5][0]["params"]["localAdjustments"] = json!([{"mask": {"kind": "radial", "center": [0.5, 0.5], "radius": [-1.0, 0.2], "feather": 0.5}}]);
-    let mut invalid_command: Value = serde_json::from_slice(&saved).unwrap();
+    let mut invalid_optics = payload.clone();
+    invalid_optics[5][0]["params"]["lensBlurFocusX"] = json!(101);
+    let mut invalid_command = payload;
     invalid_command[5][0]["command"] = json!("file.save");
     for bad in [
         b"{".to_vec(),
@@ -154,6 +196,7 @@ fn malformed_oversized_and_invalid_native_payloads_warn_and_keep_standard_psd_fi
         serde_json::to_vec(&invalid_lut).unwrap(),
         serde_json::to_vec(&too_many_filters).unwrap(),
         serde_json::to_vec(&invalid_masks).unwrap(),
+        serde_json::to_vec(&invalid_optics).unwrap(),
         serde_json::to_vec(&invalid_command).unwrap(),
         vec![b' '; MAX_BYTES + 1],
     ] {

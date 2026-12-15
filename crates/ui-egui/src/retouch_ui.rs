@@ -247,7 +247,7 @@ fn opt(ui: &mut egui::Ui, text: &str) {
 
 fn pct(ui: &mut egui::Ui, label: &str, v: &mut f32) {
     opt(ui, label);
-    crate::widgets::value_field(ui, v, 1.0..=100.0, "%", 58.0);
+    crate::widgets::percentage_field(ui, v, 1.0..=100.0, 58.0, label);
 }
 
 /// Options bar for the retouching and smart-selection tools. Returns false for other tools.

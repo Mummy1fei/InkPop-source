@@ -791,12 +791,53 @@ impl WgpuWinitRunning<'_> {
             textures_delta,
             shapes,
             pixels_per_point,
-            viewport_output,
+            mut viewport_output,
         } = full_output;
 
         pending_deltas.append(textures_delta);
 
         remove_viewports_not_in(viewports, painter, viewport_from_window, &viewport_output);
+
+        // egui returns immediate children's commands only when the outer pass
+        // ends. Apply an isolated drag before the root's potentially blocking
+        // GPU submit. All other commands retain their normal post-paint order.
+        if viewport_id == ViewportId::ROOT && is_visible {
+            for (&id, output) in &mut viewport_output {
+                if !immediate_geometry::is_root_child_immediate(id, output) {
+                    continue;
+                }
+                let marked = egui_ctx.data_mut(|data| {
+                    data.remove_temp::<bool>(panel_move_marker(id)).unwrap_or(false)
+                });
+                if !marked {
+                    continue;
+                }
+                let Some(panel) = viewports.get_mut(&id) else { continue };
+                let Some(window) = panel.window.as_ref() else { continue };
+                if panel.viewport_ui_cb.is_some()
+                    || !panel.deferred_commands.is_empty()
+                    || panel.egui_winit.is_none()
+                {
+                    continue;
+                }
+                // A builder patch might enqueue extra geometry, or recreate the host.
+                let (delta, recreate) = panel.builder.clone().patch(output.builder.clone());
+                if let Some(command) = immediate_geometry::take_panel_position(
+                    &mut output.commands,
+                    marked,
+                    recreate || !delta.is_empty(),
+                ) {
+                    egui_winit::process_viewport_commands(
+                        egui_ctx,
+                        &mut panel.info,
+                        [command],
+                        window,
+                        &mut panel.actions_requested,
+                    );
+                    viewport_trace(id, window, "panel-move-before-root-paint");
+                }
+            }
+        }
 
         let Some(viewport) = viewports.get_mut(&viewport_id) else {
             return Ok(EventResult::Wait);
@@ -1221,6 +1262,10 @@ fn is_viewport_or_descendant_visible(viewports: &Viewports, viewport_id: Viewpor
     })
 }
 
+fn panel_move_marker(id: ViewportId) -> egui::Id {
+    egui::Id::new(("photocraft-active-panel-move-v143", id))
+}
+
 fn render_immediate_viewport(
     beginning: Instant,
     shared: &RefCell<SharedState>,
@@ -1291,6 +1336,8 @@ fn render_immediate_viewport(
     };
 
     let egui_ctx = shared.borrow().egui_ctx.clone();
+    // A previous aborted root frame must never authorize a new placement.
+    egui_ctx.data_mut(|data| data.remove::<bool>(panel_move_marker(ids.this)));
 
     // ------------------------------------------
 

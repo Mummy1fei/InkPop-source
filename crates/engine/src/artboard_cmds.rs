@@ -10,7 +10,6 @@
 use photocraft_color::{Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Artboard, ArtboardBackground, Document, Layer, LayerContent, LayerId, Size};
 use photocraft_geom::Rect;
-use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, color_param, int, int_i32};
@@ -416,12 +415,10 @@ fn artboards_to_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let mut pages = Vec::new();
     for id in chosen_artboards(&doc, p) {
         let Some(one) = artboard_document(&doc, id) else { continue };
-        let buf = photocraft_compose::flatten(&one).over_background([1.0, 1.0, 1.0]);
+        let buf = photocraft_compose::flatten(&one).into_over_background([1.0, 1.0, 1.0]);
         let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::U8, true);
         let mut flat = Document::new(&one.name, one.size, ColorMode::Rgb, SampleType::U8);
-        let mut surf = Surface::new(fmt);
-        let vals: Vec<f32> = buf.px.iter().flat_map(|px| photocraft_raster::from_rgba(&fmt, *px)).collect();
-        surf.write_region(one.bounds(), &vals);
+        let surf = buf.to_surface(fmt, buf.rect);
         flat.layers.push(Layer::new("Background", LayerContent::Raster(surf)));
         let (jpeg, _) = encode(&flat, "page.jpg", quality)?;
         pages.push((one.size.width, one.size.height, doc.resolution_dpi, jpeg));

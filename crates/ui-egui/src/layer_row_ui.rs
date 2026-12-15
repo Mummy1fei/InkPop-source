@@ -130,12 +130,11 @@ pub fn label_color(label: photocraft_doc::LabelColor) -> Option<egui::Color32> {
 }
 
 /// Paint before the visibility icon. Fill its whole gutter and the group's indentation,
-/// preserving a one-point inset for the selected row outline and space before the thumbnail.
-pub fn paint_label(painter: &Painter, row: Rect, indent: f32, label: photocraft_doc::LabelColor, t: &Tokens) -> Option<Rect> {
+/// leaving room for the separator and the thumbnail.
+pub fn paint_label(painter: &Painter, row: Rect, indent: f32, label: photocraft_doc::LabelColor) -> Option<Rect> {
     let color = label_color(label)?;
-    let rect = Rect::from_min_max(row.min + vec2(1.0, 1.0), pos2((row.left() + 30.0 + indent).min(row.right() - 1.0), row.bottom() - 1.0));
-    let radius = if t.pro { 0 } else { t.radius.round().clamp(0.0, 255.0) as u8 };
-    painter.rect_filled(rect, egui::CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, color);
+    let rect = Rect::from_min_max(row.min + vec2(1.0, 0.0), pos2((row.left() + 30.0 + indent).min(row.right() - 1.0), row.bottom()));
+    painter.rect_filled(rect, 0.0, color);
     Some(rect)
 }
 

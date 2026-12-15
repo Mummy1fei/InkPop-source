@@ -33,7 +33,7 @@ pub enum OsEvent {
 /// unknown counts as elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropTarget {
-    /// The active document's canvas: placed as layers (Place Embedded), each in Free Transform.
+    /// The active document's canvas: placed as layers, optionally in Free Transform.
     Canvas,
     /// A specific floating document's canvas. The ID remains stable through tab switches.
     FloatingCanvas(DocId),
@@ -221,8 +221,8 @@ impl PhotocraftApp {
         }
     }
 
-    /// Place the next file dropped on the canvas and start Free Transform on it, once no other
-    /// transform is in progress (so several files are placed and transformed one after another).
+    /// Yield after each successful placement, including when no transform is needed.
+    /// Each file still targets its original document and creates its own undo step.
     pub(crate) fn place_next_dropped(&mut self, ctx: &egui::Context) {
         while self.ui.transform.is_none()
             && self.drag.is_none()
@@ -261,15 +261,25 @@ impl PhotocraftApp {
             } else {
                 crate::read_dropped(&*f).and_then(|bytes| self.place_bytes(&dropped_name(&f), bytes, None))
             };
-            match placed {
-                Ok(_) => {
-                    if let Err(e) = crate::transform_tool::begin_placed(self, ctx) {
-                        self.ui.status = e;
+            match placed.and_then(|_| self.finish_gui_placement(ctx)) {
+                Ok(()) => {
+                    if !self.drop_places.is_empty() {
+                        ctx.request_repaint();
                     }
+                    return;
                 }
                 Err(e) => self.failed(crate::i18n::fmt(tl!("Couldn't place {name}: {error}"), &[("name", &dropped_name(&f)), ("error", &e)])),
             }
         }
+    }
+
+    /// The placement command has already committed the correctly fitted layer. Skip
+    /// preview creation entirely unless the user wants to adjust it before confirming.
+    pub(crate) fn finish_gui_placement(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        if self.session.prefs().general.transform_after_placing {
+            crate::transform_tool::begin_placed(self, ctx)?;
+        }
+        Ok(())
     }
 
     /// Place GUI picker/drop bytes in the selected pixel/smart mode. Linked placement

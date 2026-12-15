@@ -7,6 +7,7 @@ use crate::PhotocraftApp;
 use crate::state::{Dialog, DialogKind};
 use crate::widgets::{ButtonRole, DialogButton, dialog_buttons};
 
+mod elevation;
 mod native;
 pub(crate) use native::{auxiliary_viewport, finish_auxiliary, finish_shell, show_auxiliary, show_auxiliary_viewport, show_shell};
 pub(crate) use native::{canvas_input_allowed, native_dialog_viewport, native_preset_viewport};
@@ -98,7 +99,14 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             None => egui::Modal::default_area(id),
         };
         // Photoshop doesn't dim the window behind dialogs: previews must be judged at true contrast.
-        let modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT).show(ctx, |ui| {
+        let elevated_picker = crate::color_picker_ui::owns(&d.fields) && app.ui.dialogs.first().is_some_and(|dialog| dialog.id != d.id);
+        let mut modal = egui::Modal::new(id).area(area).backdrop_color(egui::Color32::TRANSPARENT);
+        let frame = elevated_picker.then(|| egui::Frame::popup(&ctx.global_style()));
+        if let Some(frame) = frame {
+            modal = modal.frame(elevation::invisible(frame));
+        }
+        let modal = modal.show(ctx, |ui| {
+            let shadow_paint = frame.map(|frame| (frame, ui.painter().add(egui::Shape::Noop)));
             sizing = ui.is_sizing_pass();
             ui.set_min_width(380.0);
             let wide = crate::prefs_ui::width(&d.fields);
@@ -138,6 +146,9 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             body(app, ui, &d, &mut fields);
             ui.add_space(8.0);
             (outcome, apply_requested) = buttons(app, ui, &d, &fields);
+            if let Some((frame, index)) = shadow_paint {
+                ui.painter().set(index, elevation::embedded_frame(ctx, frame, ui.min_rect()));
+            }
             // The frame around the content (Frame::popup's margin and stroke).
             ui.min_rect().expand(ui.spacing().menu_margin.sum().max_elem() + 2.0)
         });
@@ -502,6 +513,48 @@ mod tests {
         let moved = harness.get_by_label("Layer Style").rect().min - before.min;
         assert!((moved - egui::vec2(-120.0, 80.0)).length() < 1.0, "dialog moved by {moved:?}");
         assert_eq!(harness.state().ui.dialogs.len(), 1, "dragging must not close the dialog");
+    }
+
+    #[test]
+    fn embedded_picker_shadow_is_drawn_over_the_lower_dialog_and_stays_outside_the_input_bounds() {
+        let ctx = egui::Context::default();
+        PhotocraftApp::setup_context(&ctx, crate::theme::ThemeKind::Classic);
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        let layer_style = app.ui.open_dialog(DialogKind::LayerStyle, serde_json::Map::new());
+        let picker = crate::color_picker_ui::open(&mut app, "foreground");
+        let picker_id = egui::Id::new(("dialog", picker));
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new(("dialog", layer_style)), egui::vec2(430.0, 270.0));
+            data.insert_temp(picker_id, egui::vec2(210.0, 140.0));
+        });
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let render = |app: &mut PhotocraftApp, time| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(viewport), time: Some(time), ..Default::default() }, |ui| show(app, ui.ctx()));
+            output.textures_delta.clear();
+            output
+        };
+        render(&mut app, 0.0);
+        render(&mut app, 1.0);
+        let shown = render(&mut app, 2.0);
+        let shapes = shown.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Vec(parts) if parts.len() == 3 => match parts.as_slice() {
+                [egui::Shape::Rect(ambient), egui::Shape::Rect(contact), egui::Shape::Rect(frame)]
+                    if ambient.blur_width == 24.0 && contact.blur_width == 8.0 =>
+                {
+                    Some((ambient.visual_bounding_rect(), frame.rect, ambient.fill))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        let (shadow, card, fill) = shapes.expect("rendered picker ambient, contact and popup surface in paint order");
+        let parent = ctx.memory(|m| m.area_rect(egui::Id::new(("dialog", layer_style)))).unwrap();
+        let picker_rect = ctx.memory(|m| m.area_rect(picker_id)).unwrap();
+        assert!(fill.a() > 0);
+        assert!(parent.intersects(card));
+        assert!(shadow.right() > picker_rect.right() && shadow.bottom() > picker_rect.bottom());
+        assert!(parent.contains(egui::pos2(shadow.right() - 1.0, card.center().y)));
+        assert_eq!(app.ui.dialogs.last().unwrap().id, picker);
     }
 
     #[test]

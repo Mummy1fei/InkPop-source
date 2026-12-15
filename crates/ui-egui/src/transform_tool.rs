@@ -390,8 +390,12 @@ fn fold_made(app: &mut PhotocraftApp, made: MadeLayer, owner: &Owner) {
     if let Some(st) = app.session.active_mut().filter(|state| owner.can_fold(state)) {
         st.history.purge_last();
         if made == MadeLayer::Place {
-            let pixels = st.active_layer.and_then(|id| st.doc.layer(id)).is_some_and(|layer| matches!(layer.content, LayerContent::Raster(_)));
-            st.history.set_current_label(if pixels { photocraft_engine::file_cmds::PLACE_PIXELS } else { photocraft_engine::file_cmds::PLACE_EMBEDDED });
+            let label = match st.active_layer.and_then(|id| st.doc.layer(id)).map(|layer| &layer.content) {
+                Some(LayerContent::Raster(_)) => photocraft_engine::file_cmds::PLACE_PIXELS,
+                Some(LayerContent::Smart(smart)) if matches!(smart.source, photocraft_doc::SmartSource::Linked { .. }) => "Place Linked",
+                _ => photocraft_engine::file_cmds::PLACE_EMBEDDED,
+            };
+            st.history.set_current_label(label);
         }
     }
 }

@@ -70,7 +70,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
             widgets::checkbox(ui, &mut o.sample_all_layers, tl!("Sample All Layers"));
             widgets::vline(ui, 22.0);
             opt(ui, tl!("Opacity:"));
-            widgets::value_field(ui, &mut o.magic_eraser_opacity, 1.0..=100.0, "%", 62.0);
+            widgets::percentage_field(ui, &mut o.magic_eraser_opacity, 1.0..=100.0, 62.0, tl!("Opacity"));
         }
         Tool::BackgroundEraser => {
             // Sampling: Continuous / Once / Background Swatch, as icon toggles (Photoshop).
@@ -94,7 +94,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
             ];
             widgets::dropdown(ui, "bg-eraser-limits", &mut o.bg_limits, &limits, 110.0);
             opt(ui, tl!("Tolerance:"));
-            widgets::value_field(ui, &mut o.bg_tolerance, 0.0..=100.0, "%", 62.0);
+            widgets::percentage_field(ui, &mut o.bg_tolerance, 0.0..=100.0, 62.0, tl!("Tolerance:"));
             widgets::checkbox(ui, &mut o.bg_protect_fg, tl!("Protect Foreground Color"));
         }
         _ => return false,

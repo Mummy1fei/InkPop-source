@@ -120,3 +120,17 @@ fn rejected_transform_reports_failure_and_rolls_placement_back_v90() {
     assert!(app.ui.transform.is_none());
     assert_eq!(app.session.active().unwrap().doc.layers.len(), 1);
 }
+
+#[test]
+fn placement_preference_is_opt_in_for_control_v143() {
+    let (mut app, _, reads) = fixture(false);
+    let ctx = egui::Context::default();
+    assert_eq!(call(&mut app, &ctx, json!({"path":"input.png","followPreferences":"no"}))["ok"], false);
+    assert_eq!(*reads.borrow(), 0);
+    for ask in [false, true] {
+        app.session.prefs.edit(|p| p.general.transform_after_placing = ask);
+        assert_eq!(call(&mut app, &ctx, json!({"path":"input.png","followPreferences":true}))["ok"], true);
+        assert_eq!(app.ui.transform.is_some(), ask);
+        assert_eq!(app.transform_preview.is_some(), ask);
+    }
+}

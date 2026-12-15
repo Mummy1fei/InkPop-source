@@ -127,6 +127,7 @@ impl<'a> Window<'a> {
         let ViewportBuilder {
             title,
             app_id,
+            position,
             inner_size,
             min_inner_size,
             max_inner_size,
@@ -139,6 +140,9 @@ impl<'a> Window<'a> {
 
         let mut window = Self::new(title.or(app_id).unwrap_or_else(String::new)).id(Id::new(id));
 
+        if let Some(position) = position {
+            window = window.default_pos(position);
+        }
         if let Some(inner_size) = inner_size {
             window = window.default_size(inner_size);
         }

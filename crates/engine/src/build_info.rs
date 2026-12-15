@@ -25,7 +25,7 @@ pub const CUSTOM_PRODUCT_NAME_ZH: &str = CUSTOM_PRODUCT_NAME;
 pub const CUSTOM_PRODUCT_TITLE: &str = CUSTOM_PRODUCT_NAME;
 /// Source checkout's current custom release. Official packages override this at compile time
 /// with `PHOTOCRAFT_CUSTOM_VERSION`, rather than maintaining a separate About-only version.
-pub const CUSTOM_VERSION: &str = "V2.0-v121";
+pub const CUSTOM_VERSION: &str = "V2.0-v128";
 
 /// The actual custom release compiled by the distribution's packaging process.
 pub fn custom_version() -> &'static str {
@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(CUSTOM_PRODUCT_NAME, "InkPop");
         assert_eq!(CUSTOM_PRODUCT_NAME_ZH, "InkPop");
         assert_eq!(CUSTOM_PRODUCT_TITLE, "InkPop");
-        assert_eq!(CUSTOM_VERSION, "V2.0-v121");
+        assert_eq!(CUSTOM_VERSION, "V2.0-v128");
         assert!(!custom_version().is_empty());
     }
 

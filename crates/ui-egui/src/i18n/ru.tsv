@@ -976,6 +976,7 @@
 
 # Paragraph and character panels
 	Font Size:	Кегль:
+	Font size	Кегль
 	Type:	Текст:
 	Style	Стиль
 	Style: Normal	Стиль: Обычный
@@ -1482,6 +1483,7 @@
 	Note Tool	Заметки
 	Lasso Tool	Лассо
 	Polygonal Lasso Tool	Многоугольное лассо
+	Tap {key} to close · Esc cancels	Коротко нажмите {key}, чтобы замкнуть · Esc отменяет
 	Magic Wand Tool	Волшебная палочка
 	Crop Tool	Рамка
 	Slice Tool	Фрагмент
@@ -2113,6 +2115,7 @@
 	Allow scripts to connect	Разрешить подключение сценариев
 	Always	Всегда
 	Always create smart objects when placing	Всегда создавать смарт-объекты при помещении
+	Enter Free Transform after placing	Включать свободное трансформирование после помещения
 	Animated zoom	Анимированное масштабирование
 	Apply auto tone	Применять автотон
 	Ask	Спрашивать
@@ -2824,3 +2827,67 @@ cameraRaw	Roughness	Неровность
 	Linear Gradient	Линейный градиент
 	Radial Gradient	Радиальный градиент
 	Tolerance	Допуск
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Выберите папку для PNG-файлов слоёв
+	Layer PNG folder export is unavailable on this platform	На этой платформе нельзя экспортировать несколько слоёв в PNG в папку
+	The document selected for PNG export is no longer active	Документ, выбранный для экспорта в PNG, больше не активен
+	Exported {exported} layers as PNG	Экспортировано слоёв в PNG: {exported}
+	Exported {exported} of {requested} layers as PNG	Экспортировано слоёв в PNG: {exported} из {requested}
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Оптика
+cameraRaw	Distortion	Дисторсия
+cameraRaw	Chromatic Aberration	Хроматическая аберрация
+cameraRaw	Lens Blur	Размытие объектива
+cameraRaw	Blur Amount	Степень размытия
+cameraRaw	Bokeh Shape	Форма боке
+cameraRaw	Circle	Круг
+cameraRaw	Hexagon	Шестиугольник
+cameraRaw	Octagon	Восьмиугольник
+cameraRaw	Bokeh Boost	Усиление боке
+cameraRaw	Focus Range	Диапазон фокуса
+cameraRaw	Pick Focus Point	Выбрать точку фокуса
+cameraRaw	Click the image to set focus.	Нажмите на изображение, чтобы задать фокус.
+cameraRaw	Focus X	Фокус X
+cameraRaw	Focus Y	Фокус Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	Масштабирование каналов по радиусу создаёт цветные каймы. Положительные значения увеличивают красный канал и уменьшают синий. Отрицательные значения обращают эффект.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Положительные значения увеличивают центральную область, а отрицательные уменьшают её. Края изображения остаются неподвижными.
+cameraRaw	Film Simulation	Имитация плёнки
+cameraRaw	Fotufilm color and tone profiles	Цветовые и тональные профили Fotufilm
+	Color & Swatches	Цвет и образцы
+cameraRaw	Color Negative	Цветные негативы
+cameraRaw	Color Reversal	Цветные слайды
+cameraRaw	Black and White	Чёрно-белая плёнка
+cameraRaw	Motion Picture	Киноплёнка
+cameraRaw	Instant Film	Моментальная плёнка
+cameraRaw	Infrared Film	Инфракрасная плёнка
+cameraRaw	No matching film stocks	Подходящих плёнок не найдено
+cameraRaw	Film adjustments	Настройка плёнки
+cameraRaw	Reset sliders	Сбросить
+cameraRaw	Tone strength	Сила тона
+cameraRaw	Color strength	Сила цвета
+cameraRaw	Fade	Выцветание
+cameraRaw	Warmth	Теплота
+cameraRaw	Highlight softness	Смягчение светов
+	Copy Layer Mask	Копировать маску слоя
+	The target layer already has a mask.	У целевого слоя уже есть маска.
+	The target layer is locked.	Целевой слой заблокирован.
+cameraRaw	Film & Lens Glow	Свечение плёнки и объектива
+cameraRaw	Film halation	Красный ореол
+cameraRaw	Lens bloom	Мягкое свечение
+cameraRaw	Horizontal streak	Горизонтальный блик
+cameraRaw	Glow radius (px)	Радиус свечения (пкс)
+cameraRaw	Highlight threshold	Порог светов
+cameraRaw	Add to Film Favorites	Добавить плёнку в избранное
+cameraRaw	Remove from Film Favorites	Удалить плёнку из избранного
+cameraRaw	Show favorite films only	Только избранные плёнки
+cameraRaw	Favorites	Избранное
+	Film Halation	Красный ореол
+	Lens Bloom	Мягкое свечение
+	Lens Streak	Горизонтальный блик
+	Glow Radius	Радиус свечения (пкс)
+	Glow Threshold	Порог светов
+	Copy Smart Filter	Копировать смарт-фильтр
+	Copy Smart Filters	Копировать смарт-фильтры
+	Choose another smart object.	Выберите другой смарт-объект.

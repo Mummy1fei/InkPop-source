@@ -78,6 +78,7 @@ pub struct Ui {
 
     /// The [`UiStack`] for this [`Ui`].
     stack: Arc<UiStack>,
+    pub(crate) menu_motion: Option<Arc<crate::mutex::Mutex<crate::menu_motion::Rows>>>,
 
     /// The sense for the ui background.
     sense: Sense,
@@ -155,6 +156,7 @@ impl Ui {
             painter: Painter::new(ctx, layer_id, clip_rect),
             style,
             placer,
+            menu_motion: None,
             enabled: true,
             sizing_pass,
             stack: Arc::new(ui_stack),
@@ -276,6 +278,7 @@ impl Ui {
             id: stable_id,
             unique_id,
             next_auto_id_salt,
+            menu_motion: self.menu_motion.clone(),
             painter,
             style,
             placer,

@@ -92,6 +92,92 @@ fn app_doc_id(app: &PhotocraftApp) -> Option<DocId> {
 }
 
 #[test]
+fn tearing_active_or_inactive_tab_preserves_hosts_views_and_pending_files() {
+    for document in [0, 1] {
+        let (mut app, ctx) = fixture();
+        app.ui.views[0].center = [71.0, 31.5];
+        app.ui.views[1].zoom = 0.73;
+        let host = crate::view_cmds::float_window(&mut app, 0, 0);
+        let second = crate::view_cmds::float_window(&mut app, 1, 0);
+        assert!(merge(&mut app, &ctx, second, host));
+        queue_open_tab(&mut app, host, JobId(12));
+        let views = app.ui.views.clone();
+        let doc_ids: Vec<_> = app.session.documents().iter().map(|state| (state.doc.id, state.revision)).collect();
+        let origin = pos2(320.0, 170.0);
+        assert!(tear_off_tab(&mut app, &ctx, host, document, origin));
+        assert_eq!(app.ui.windows.len(), 2);
+        let remaining = 1 - document;
+        assert_eq!(app.ui.windows[0].id, host);
+        assert_eq!(app.ui.windows[0].document, remaining);
+        assert_eq!(app.ui.windows[0].view, views[remaining]);
+        assert_eq!(app.ui.windows[0].tabs, [DetachedTab::Document(remaining), DetachedTab::Opening(JobId(12))]);
+        assert!(!tear_off_tab(&mut app, &ctx, host, remaining, origin), "the pending decode still needs its host");
+        let child = app.ui.windows[1].id;
+        assert_eq!(app.ui.windows[1].document, document);
+        assert_eq!(app.ui.windows[1].view, views[document]);
+        assert_eq!(app.session.active_index(), Some(document));
+        assert_eq!(ctx.data(|d| d.get_temp::<Pos2>(initial_position_id(document))), Some(origin));
+        assert_eq!(app.ui.views, views);
+        assert_eq!(app.session.documents().iter().map(|s| (s.doc.id, s.revision)).collect::<Vec<_>>(), doc_ids);
+        assert!(merge(&mut app, &ctx, child, host));
+        assert_eq!(app.ui.windows.len(), 1);
+        assert_eq!(app.ui.windows[0].document, document);
+    }
+}
+
+#[test]
+fn dragging_floating_tab_detaches_only_on_primary_release_outside_header() {
+    use egui::{Event, Modifiers, PointerButton};
+    for released_outside in [true, false] {
+        let (mut app, ctx) = fixture();
+        let host = crate::view_cmds::float_window(&mut app, 0, 0);
+        let second = crate::view_cmds::float_window(&mut app, 1, 0);
+        assert!(merge(&mut app, &ctx, second, host));
+        let start = pos2(45.0, 18.0);
+        let release = if released_outside { pos2(150.0, 270.0) } else { pos2(150.0, 18.0) };
+        let button = |pos, pressed| Event::PointerButton { pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE };
+        let frames = [vec![], vec![Event::PointerMoved(start), button(start, true)], vec![Event::PointerMoved(release)], vec![button(release, false)]];
+        for events in frames {
+            assert_eq!(app.ui.windows.len(), 1, "source retains capture until release");
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))), events, ..Default::default() };
+            let window = app.ui.windows[0].clone();
+            ctx.run_ui(raw, |ui| {
+                assert!(!header(&mut app, ui, &window, "Dragged.png"));
+                assert!(!detached_drag_active(&ctx, host), "tab drag must not move its host");
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(app.ui.windows.len(), if released_outside { 2 } else { 1 });
+        assert_eq!(app.ui.windows[0].document, 1);
+        if released_outside {
+            assert_eq!(app.ui.windows[1].document, 0);
+        }
+    }
+}
+
+#[test]
+fn embedded_torn_window_uses_the_requested_origin() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(true);
+    let target = ViewportId::from_hash_of(("docwin", 123));
+    let origin = pos2(75.0, 53.0);
+    for _ in 0..2 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 960.0))), ..Default::default() };
+        ctx.run_ui(raw, |_| {
+            ctx.show_viewport_immediate(target, detached_viewport_builder("Torn tab").with_position(origin), |ui, class| {
+                assert!(class == egui::ViewportClass::EmbeddedWindow);
+                ui.label("Torn tab");
+            });
+        })
+        .textures_delta
+        .clear();
+    }
+    let actual = ctx.memory(|memory| memory.area_rect(Id::new(target))).unwrap().min;
+    assert!(actual.distance(origin) < 2.0, "expected {origin:?}, got {actual:?}");
+}
+
+#[test]
 fn merged_tabs_share_the_caption_row_and_select_without_starting_a_drag() {
     let (mut app, ctx) = fixture();
     let target = crate::view_cmds::float_window(&mut app, 0, 0);
@@ -187,6 +273,7 @@ fn native_child_drop_routes_title_to_tabs_and_body_to_original_document() {
 
     let original = app.session.documents()[3].doc.id;
     let baseline = app.session.documents()[3].doc.layers.len();
+    app.session.prefs.edit(|p| p.general.transform_after_placing = true);
     deliver(&mut app, "Placed.png", body.center());
     assert_eq!(app.drop_places.len(), 1);
     assert_eq!(app.drop_places[0].document, original);

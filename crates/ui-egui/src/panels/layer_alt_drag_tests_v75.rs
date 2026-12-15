@@ -98,6 +98,50 @@ fn layer_alt_drag_v75_real_row_pointer_uses_alt_at_drop_and_preserves_ordinary_r
 }
 
 #[test]
+fn layer_top_drag_v132_accepts_the_gap_and_paints_the_top_edge_for_a_selected_block() {
+    let mut h = harness(crate::theme::ThemeKind::StudioLight, false);
+    let a = id(&h, "A");
+    let c = id(&h, "C");
+    h.state_mut().run("layer.select", json!({"layer":c.0})).unwrap();
+    h.state_mut().run("layer.select", json!({"layer":a.0,"mode":"add"})).unwrap();
+    h.run_steps(2);
+    let state = h.state().session.active().unwrap();
+    let before = state.doc.clone();
+    let history = state.history.past_len();
+    let selected = state.selected_layers();
+    let from = start(&mut h, a, false);
+    let top = row(&h, c).row;
+    let gap = pos2(from.x, top.top() - 4.0);
+    event(&mut h, gap, None, false);
+    let accent = Tokens::get(&h.ctx).accent;
+    assert!(
+        h.output().shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::LineSegment { points: [left, right], stroke }
+            if stroke.color == accent && stroke.width == 2.0 && (left.y - top.top() - 1.0).abs() < 0.01
+                && left.y == right.y && right.x - left.x >= top.width() - 2.0 && shape.clip_rect.contains(*left))
+        }),
+        "one full-width insert line inside the visible top edge"
+    );
+    assert_eq!(h.state().session.active().unwrap().doc, before, "holding the pointer previews without editing");
+    event(&mut h, gap, Some(false), false);
+    let state = h.state().session.active().unwrap();
+    let order = state.doc.layers.iter().rev().map(|layer| layer.id).take(2).collect::<Vec<_>>();
+    assert_eq!(order, [c, a], "a stationary anchor lets the selected block include the old top row");
+    assert_eq!(state.history.past_len(), history + 1);
+    assert_eq!(state.selected_layers(), selected);
+    assert!(h.state_mut().session.undo());
+    assert_eq!(h.state().session.active().unwrap().doc, before);
+    assert!(h.state_mut().session.redo());
+    let after = h.state().session.active().unwrap().doc.clone();
+    h.run_steps(3);
+    start(&mut h, a, false);
+    event(&mut h, gap, Some(false), false);
+    let state = h.state().session.active().unwrap();
+    assert_eq!(state.doc, after, "a block already at the top stays put");
+    assert_eq!(state.history.past_len(), history + 1, "a no-op brings no extra undo entry");
+}
+
+#[test]
 fn layer_alt_drag_v75_escape_focus_loss_and_drop_outside_cancel_without_mutation() {
     for cancel in ["escape", "focus", "outside"] {
         let mut h = harness(crate::theme::ThemeKind::ProMedium, false);
@@ -183,4 +227,177 @@ fn layer_alt_drag_gpu_visual_v75() {
         }
     }
     std::fs::write(out.join("theme-manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+}
+
+fn begin_mask_copy(h: &mut Harness<'_, PhotocraftApp>, source: LayerId, to: egui::Pos2) {
+    let from = crate::mask_thumbs_ui::recorded(&h.ctx, source.0).unwrap().0[0].1.center();
+    event(h, from, None, true);
+    event(h, from, Some(true), true);
+    // Jump all the way to the destination before the drag threshold is crossed.
+    event(h, to, None, true);
+    assert!(h.ctx.data(|data| data.get_temp::<u64>(egui::Id::new("layer-drag"))).is_none());
+    assert!(crate::layer_transfer::pointer_if_armed(h.state(), &h.ctx).is_none());
+}
+
+#[test]
+fn mask_alt_drag_v142_copies_only_the_pixel_mask_in_one_history_step() {
+    for target_thumb in [false, true] {
+        let mut h = harness(crate::theme::ThemeKind::StudioLight, false);
+        let (a, b, c) = (id(&h, "A"), id(&h, "B"), id(&h, "C"));
+        let (source, target) = if target_thumb { (a, b) } else { (b, a) };
+        h.state_mut().run("layer.layerMask.hideAll", json!({"layer":source.0})).unwrap();
+        h.state_mut().run("layer.layerMask.enabled", json!({"layer":source.0,"enabled":false})).unwrap();
+        h.state_mut().run("layer.select", json!({"layer":c.0})).unwrap();
+        h.run_steps(3);
+        let state = h.state().session.active().unwrap();
+        let before = state.doc.clone();
+        let history = state.history.past_len();
+        let row = row(&h, target);
+        let to = if target_thumb { row.thumbnail.center() } else { row.name.unwrap().center() };
+        begin_mask_copy(&mut h, source, to);
+        event(&mut h, to, Some(false), true);
+        h.run_steps(2);
+        let state = h.state().session.active().unwrap();
+        let mut expected = (*before).clone();
+        expected.layer_mut(target).unwrap().mask = before.layer(source).unwrap().mask.clone();
+        assert_eq!(*state.doc, expected);
+        assert_eq!(state.active_layer, Some(target));
+        assert!(h.state().ui.mask_target && !h.state().ui.vector_mask_target);
+        assert_eq!(state.history.past_len(), history + 1);
+        assert!(h.state_mut().session.undo());
+        assert_eq!(h.state().session.active().unwrap().doc, before);
+        assert!(h.state_mut().session.redo());
+        assert_eq!(*h.state().session.active().unwrap().doc, expected);
+    }
+}
+
+#[test]
+fn mask_alt_drag_v142_cancel_and_occupied_drop_never_reorder_or_replace() {
+    let mut h = harness(crate::theme::ThemeKind::ProMedium, false);
+    let (a, b, c) = (id(&h, "A"), id(&h, "B"), id(&h, "C"));
+    h.state_mut().run("layer.layerMask.hideAll", json!({"layer":a.0})).unwrap();
+    h.state_mut().run("layer.layerMask.revealAll", json!({"layer":b.0})).unwrap();
+    h.run_steps(3);
+    let state = h.state().session.active().unwrap();
+    let before = state.doc.clone();
+    let history = state.history.past_len();
+    for case in ["self", "occupied", "outside", "escape", "focus"] {
+        let to = match case {
+            "self" => row(&h, a).name.unwrap().center(),
+            "occupied" => row(&h, b).row.center(),
+            "outside" => pos2(800.0, 500.0),
+            _ => row(&h, c).row.center(),
+        };
+        begin_mask_copy(&mut h, a, to);
+        if case == "escape" {
+            h.event(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
+            h.run_steps(1);
+        } else if case == "focus" {
+            h.event(Event::WindowFocused(false));
+            h.run_steps(1);
+            h.event(Event::WindowFocused(true));
+        }
+        event(&mut h, to, Some(false), true);
+        h.run_steps(2);
+        let state = h.state().session.active().unwrap();
+        assert_eq!(state.doc, before, "{case}");
+        assert_eq!(state.history.past_len(), history, "{case}");
+    }
+}
+
+fn smart_drag_scene_v148() -> (Harness<'static, PhotocraftApp>, LayerId, LayerId, LayerId) {
+    let mut h = harness(crate::theme::ThemeKind::StudioLight, false);
+    let raster = id(&h, "C");
+    let mut converted = Vec::new();
+    for (name, radii) in [("A", &[0.3, 0.7][..]), ("B", &[1.1][..])] {
+        let layer = id(&h, name);
+        h.state_mut().run("layer.select", json!({"layer":layer.0})).unwrap();
+        h.state_mut().run("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        converted.push(h.state().session.active().unwrap().active_layer.unwrap());
+        for radius in radii {
+            h.state_mut().run("filter.blur.gaussianBlur", json!({"radius":radius})).unwrap();
+        }
+    }
+    h.state_mut().run("layer.select", json!({"layer":raster.0})).unwrap();
+    h.run_steps(6);
+    (h, converted[0], converted[1], raster)
+}
+
+fn filter_origin(h: &Harness<'_, PhotocraftApp>, source: LayerId, index: Option<usize>) -> egui::Pos2 {
+    h.state().ui.smart_filters.rows.iter().find(|r| r.layer == source.0 && r.index == index).unwrap().name.unwrap().center()
+}
+
+#[test]
+fn smart_filter_alt_drag_v148_appends_single_or_stack_and_undoes_once() {
+    for index in [Some(0), Some(1), None] {
+        let (mut h, source, target, raster) = smart_drag_scene_v148();
+        let before = h.state().session.active().unwrap().doc.clone();
+        let history = h.state().session.active().unwrap().history.past_len();
+        let from = filter_origin(&h, source, index);
+        let to = row(&h, target).thumbnail.center();
+        event(&mut h, from, None, true);
+        event(&mut h, from, Some(true), true);
+        event(&mut h, to, None, true);
+        assert!(crate::layer_transfer::pointer_if_armed(h.state(), &h.ctx).is_none());
+        event(&mut h, to, Some(false), true);
+        h.run_steps(3);
+        let state = h.state().session.active().unwrap();
+        assert_eq!(state.history.past_len(), history + 1, "filter {index:?}");
+        assert_eq!(state.doc.layer(source), before.layer(source));
+        assert_eq!(state.doc.layers.len(), before.layers.len());
+        assert_eq!(state.active_layer, Some(raster));
+        let filters = |l: &photocraft_doc::Layer| {
+            let photocraft_doc::LayerContent::Smart(s) = &l.content else { panic!("expected smart object") };
+            s.smart_filters.clone()
+        };
+        let src = filters(before.layer(source).unwrap());
+        let mut expected = filters(before.layer(target).unwrap());
+        if let Some(i) = index {
+            expected.push(src[i].clone());
+        } else {
+            expected.extend(src);
+        }
+        assert_eq!(filters(state.doc.layer(target).unwrap()), expected);
+        assert!(h.state_mut().session.undo());
+        assert_eq!(h.state().session.active().unwrap().doc, before);
+    }
+}
+
+#[test]
+fn smart_filter_alt_drag_v148_cancel_invalid_target_and_plain_gestures_do_nothing() {
+    let (mut h, source, target, raster) = smart_drag_scene_v148();
+    for case in ["plain", "self", "raster", "outside", "escape", "focus", "click", "locked"] {
+        if case == "locked" {
+            h.state_mut().run("layer.setProps", json!({"layer":target.0,"locks":{"all":true}})).unwrap();
+            h.run_steps(2);
+        }
+        let state = h.state().session.active().unwrap();
+        let before = state.doc.clone();
+        let history = state.history.past_len();
+        let from = filter_origin(&h, source, Some(0));
+        let to = match case {
+            "self" => row(&h, source).row.center(),
+            "raster" => row(&h, raster).row.center(),
+            "outside" => pos2(800.0, 500.0),
+            "click" => from,
+            _ => row(&h, target).row.center(),
+        };
+        let alt = case != "plain";
+        event(&mut h, from, None, alt);
+        event(&mut h, from, Some(true), alt);
+        event(&mut h, to, None, alt);
+        if case == "escape" {
+            h.event(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT });
+            h.run_steps(1);
+        } else if case == "focus" {
+            h.event(Event::WindowFocused(false));
+            h.run_steps(1);
+            h.event(Event::WindowFocused(true));
+        }
+        event(&mut h, to, Some(false), alt);
+        h.run_steps(3);
+        let state = h.state().session.active().unwrap();
+        assert_eq!(state.doc, before, "{case}");
+        assert_eq!(state.history.past_len(), history, "{case}");
+    }
 }

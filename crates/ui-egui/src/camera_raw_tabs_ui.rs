@@ -14,10 +14,11 @@ pub(super) enum Tab {
     Masks,
     ColorSpaces,
     ColorLookup,
+    FilmSimulation,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [Self::Edit, Self::Masks, Self::Presets, Self::ColorSpaces, Self::ColorLookup];
+    pub const ALL: [Self; 6] = [Self::Edit, Self::Masks, Self::Presets, Self::FilmSimulation, Self::ColorSpaces, Self::ColorLookup];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -26,16 +27,18 @@ impl Tab {
             Self::Masks => tl!("Masking"),
             Self::ColorSpaces => tl!("Color Spaces"),
             Self::ColorLookup => tl!("Color Lookup (LUT)"),
+            Self::FilmSimulation => crate::i18n::tr_ctx(crate::i18n::current(), "cameraRaw", "Film Simulation"),
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::Edit => "sliders-horizontal",
-            Self::Presets => "blend",
+            Self::Presets => "bookmark",
             Self::Masks => "circle-dashed",
             Self::ColorSpaces => "palette",
             Self::ColorLookup => "grid-3x3",
+            Self::FilmSimulation => "film",
         }
     }
 }
@@ -44,7 +47,7 @@ impl Tab {
 pub(super) struct Geometry {
     pub rail: Option<Rect>,
     pub content: Option<Rect>,
-    pub buttons: [Option<Rect>; 5],
+    pub buttons: [Option<Rect>; Tab::ALL.len()],
 }
 
 impl Geometry {
@@ -66,7 +69,7 @@ pub(super) fn rail(ui: &mut Ui, dock: Rect, active: Tab, geometry: &mut Geometry
     let rail = Rect::from_min_max(pos2(content.right(), dock.top()), dock.max);
     geometry.rail = Some(rail);
     geometry.content = Some(content);
-    geometry.buttons = [None; 5];
+    geometry.buttons = [None; Tab::ALL.len()];
     let tokens = crate::theme::Tokens::get(ui.ctx());
     ui.painter().rect_filled(rail, 0.0, tokens.chrome);
     ui.painter().line_segment([rail.left_top(), rail.left_bottom()], egui::Stroke::new(1.0, tokens.separator));
@@ -76,7 +79,7 @@ pub(super) fn rail(ui: &mut Ui, dock: Rect, active: Tab, geometry: &mut Geometry
     let mut clicked = None;
     for (index, tab) in Tab::ALL.into_iter().enumerate() {
         let selected = active == tab;
-        let response = crate::icons::rail_button(&mut icons, tab.icon(), 28.0, selected, "");
+        let response = crate::icons::rail_button(&mut icons, tab.icon(), 28.0, selected, egui::Sense::click());
         geometry.buttons[index] = Some(response.rect);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, tab.label()));
         if response.on_hover_cursor(egui::CursorIcon::Default).on_hover_text(tab.label()).clicked() {
@@ -84,4 +87,15 @@ pub(super) fn rail(ui: &mut Ui, dock: Rect, active: Tab, geometry: &mut Geometry
         }
     }
     clicked
+}
+
+#[test]
+fn raw_tabs_rail_orders_looks_before_output_and_distinguishes_presets_from_gradient() {
+    let buttons = Geometry::default().describe(Tab::FilmSimulation);
+    let tabs = buttons["buttons"].as_array().unwrap();
+    let order: Vec<_> = tabs.iter().map(|button| button["tab"].as_str().unwrap()).collect();
+    assert_eq!(order, ["edit", "masks", "presets", "filmSimulation", "colorSpaces", "colorLookup"]);
+    assert_eq!(tabs[3]["selected"], true);
+    assert_ne!(Tab::Presets.icon(), crate::icons::tool_icon(crate::state::Tool::Gradient));
+    assert!(Tab::ALL.iter().all(|tab| crate::icons::exists(tab.icon())));
 }

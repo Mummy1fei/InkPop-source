@@ -565,6 +565,46 @@ fn input_owned(app: &PhotocraftApp) -> bool {
         || app.distort.liquify.is_some()
 }
 
+/// The source owns pointer capture through release, even when the pointer leaves its HWND.
+/// Only after release do we create the child and transfer keyboard focus.
+fn tear_off_tab(app: &mut PhotocraftApp, ctx: &egui::Context, source: u64, document: usize, origin: Pos2) -> bool {
+    if input_owned(app) || !origin.is_finite() {
+        return false;
+    }
+    let tab = DetachedTab::Document(document);
+    let Some(window) = app.ui.windows.iter().find(|w| w.id == source && w.open) else { return false };
+    let Some(index) = window.tabs.iter().position(|t| *t == tab) else { return false };
+    // The existing host must still be able to display a real document while pending files open.
+    let Some(sibling) = window.tabs.iter().skip(index + 1).chain(window.tabs.iter().take(index).rev()).find_map(|tab| match tab {
+        DetachedTab::Document(i) => Some(*i),
+        DetachedTab::Opening(_) => None,
+    }) else {
+        return false;
+    };
+    crate::type_tool::commit(app);
+    if app.ui.text_edit.is_some() {
+        return false;
+    }
+    let Some(window) = app.ui.windows.iter_mut().find(|w| w.id == source && w.open) else { return false };
+    window.tabs.retain(|t| *t != tab);
+    if window.document == document {
+        window.document = sibling;
+        window.view = app.ui.views.get(sibling).cloned().unwrap_or_default();
+    }
+    let id = crate::view_cmds::float_window(app, document, 0);
+    let viewport = ViewportId::from_hash_of(("docwin", id));
+    // Keep the position in physical desktop pixels until the new native window reports its DPI.
+    let screen = screen_point(ctx, origin);
+    let position = if ctx.embed_viewports() { origin } else { screen.map_or(origin, |p| p / ctx.pixels_per_point()) };
+    ctx.data_mut(|d| {
+        d.insert_temp(initial_position_id(document), position);
+        d.insert_temp(Id::new(("torn-tab-focus", id)), screen);
+    });
+    select_document_tab(app, ctx, id, document);
+    ctx.request_repaint_of(viewport);
+    true
+}
+
 pub(crate) fn merge(app: &mut PhotocraftApp, ctx: &egui::Context, source: u64, target: u64) -> bool {
     if source == target || input_owned(app) {
         return false;
@@ -990,7 +1030,7 @@ fn header(app: &mut PhotocraftApp, ui: &mut egui::Ui, window: &DocWindow, title:
         } else {
             // Native movement can consume a frame without delivering a new client event. Poll
             // only while the gesture is alive; movement does not depend on another Touch Move.
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(8));
         }
     }
     dock_now
@@ -1095,6 +1135,36 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, document: usize, shortcuts: 
     }
 }
 
+#[derive(Clone, Copy)]
+struct TabUnderline {
+    document: usize,
+    from: Rect,
+    to: Rect,
+    started: f64,
+}
+
+impl TabUnderline {
+    const DURATION: f64 = 0.14;
+
+    fn rect(self, now: f64) -> Rect {
+        let elapsed = ((now - self.started) / Self::DURATION).clamp(0.0, 1.0) as f32;
+        let eased = egui::emath::easing::cubic_in_out(elapsed);
+        Rect::from_min_max(self.from.min.lerp(self.to.min, eased), self.from.max.lerp(self.to.max, eased))
+    }
+
+    fn retarget(self, document: usize, destination: Rect, now: f64) -> Self {
+        if self.document != document {
+            Self { document, from: self.rect(now), to: destination, started: now }
+        } else if self.to != destination {
+            // Resizing the strip changes its coordinate map. Follow the live
+            // layout immediately rather than dragging a decoration out of place.
+            Self { document, from: destination, to: destination, started: now }
+        } else {
+            self
+        }
+    }
+}
+
 fn floating_title_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui, window: &DocWindow, area: Rect, blocked: bool) -> f32 {
     if area.width() < 22.0 {
         return area.left();
@@ -1125,24 +1195,73 @@ fn floating_title_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui, window: &DocW
         titles.iter().map(|label| (ui.painter().layout_no_wrap(label.clone(), font.clone(), t.text).size().x + 24.0).clamp(64.0, 220.0)).collect();
     let fit = crate::tab_strip::fit(&widths, active, area.width(), 54.0, 22.0);
     let mut selected = None;
+    let mut tear_off = None;
+    let mut underline = None;
     let mut left = area.left();
     for (i, width) in fit.shown {
         let (Some(tab), Some(label)) = (window.tabs.get(i), titles.get(i)) else { continue };
         let rect = Rect::from_min_size(pos2(left, area.top()), vec2(width, area.height()));
         left = rect.right();
-        let ready = matches!(tab, DetachedTab::Document(_));
-        let response = ui.interact(rect, Id::new(("floating-document-tab", window.id, i)), if ready && !blocked { Sense::click() } else { Sense::hover() });
-        if i == active || response.hovered() {
-            ui.painter().rect_filled(rect, 0.0, if i == active { t.card } else { t.hover });
-        }
+        let doc_id = match tab {
+            DetachedTab::Document(document) => app.session.documents().get(*document).map(|state| state.doc.id),
+            DetachedTab::Opening(_) => None,
+        };
+        let ready = doc_id.is_some();
+        let tab_id = match tab {
+            DetachedTab::Document(_) => Id::new(("floating-document-tab", window.id, doc_id)),
+            DetachedTab::Opening(job) => Id::new(("floating-opening-tab", window.id, job)),
+        };
+        let response = ui.interact(rect, tab_id, if ready && !blocked { Sense::click_and_drag() } else { Sense::hover() });
+        let fraction = crate::tab_strip::selection(ui, &response, i == active);
+        let hovered = if response.hovered() { t.hover } else { egui::Color32::TRANSPARENT };
+        ui.painter().rect_filled(rect, 0.0, crate::tab_strip::blend(hovered, t.card, fraction));
         if i == active {
-            ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max), 0.0, t.accent);
+            underline = Some(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max));
         }
         let galley = crate::tab_strip::elided(ui, label, font.clone(), if ready { t.text } else { t.text_dim }, width - 12.0);
         ui.painter().with_clip_rect(rect).galley(rect.center() - galley.size() / 2.0, galley, t.text);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ready, label));
+        if response.dragged_by(egui::PointerButton::Primary) && !blocked {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pointer) = response.interact_pointer_pos().filter(|p| p.y < area.top() || p.y > area.bottom()) {
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, response.id));
+                let preview = Rect::from_min_size(pointer + vec2(8.0, 10.0), rect.size());
+                painter.rect_filled(preview, t.radius_sm, t.card);
+                let text = crate::tab_strip::elided(ui, label, font.clone(), t.text, width - 12.0);
+                painter.galley(preview.center() - text.size() / 2.0, text, t.text);
+            }
+        }
+        if !blocked
+            && response.drag_stopped_by(egui::PointerButton::Primary)
+            && let DetachedTab::Document(document) = *tab
+            && let Some(release) = ui.input(|input| {
+                if input.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false) | egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. })) {
+                    return None;
+                }
+                input.events.iter().rev().find_map(|e| match e {
+                    egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, pos, .. } => Some(*pos),
+                    _ => None,
+                })
+            })
+            && !ui.ctx().data(|d| d.get_temp::<Rect>(header_rect_id(window.id))).unwrap_or(area).expand(3.0).contains(release)
+        {
+            tear_off = Some((document, release - vec2(32.0, HEADER_HEIGHT / 2.0)));
+        }
         if !blocked && response.on_hover_text(label).clicked() {
             selected = Some(*tab);
+        }
+    }
+    if let Some(rect) = underline {
+        let now = ui.input(|input| input.time);
+        let key = Id::new(("floating-tab-underline", window.id));
+        let motion = ui.ctx().data_mut(|data| {
+            let motion = data.get_temp_mut_or::<TabUnderline>(key, TabUnderline { document: window.document, from: rect, to: rect, started: now });
+            *motion = motion.retarget(window.document, rect, now);
+            *motion
+        });
+        ui.painter().with_clip_rect(area).rect_filled(motion.rect(now), 0.0, t.accent);
+        if motion.from != motion.to && now - motion.started < TabUnderline::DURATION {
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
         }
     }
     if !fit.overflow.is_empty() {
@@ -1163,7 +1282,9 @@ fn floating_title_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui, window: &DocW
             });
         }
     }
-    if let Some(DetachedTab::Document(document)) = selected {
+    if let Some((document, origin)) = tear_off {
+        tear_off_tab(app, ui.ctx(), window.id, document, origin);
+    } else if let Some(DetachedTab::Document(document)) = selected {
         select_document_tab(app, ui.ctx(), window.id, document);
     }
     left.min(area.right())
@@ -1266,6 +1387,16 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         }
         let mut return_to_tab = false;
         ctx.show_viewport_immediate(vid, builder, |ui, class| {
+            let torn_off = ui.ctx().data_mut(|d| d.remove_temp::<Option<Pos2>>(Id::new(("torn-tab-focus", window.id))));
+            if let Some(position_px) = torn_off {
+                if class != egui::ViewportClass::EmbeddedWindow {
+                    if let Some(position) = position_px {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::OuterPosition(position / ui.ctx().pixels_per_point()));
+                    }
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                }
+                select_document_tab(app, ui.ctx(), window.id, window.document);
+            }
             app.collect_screenshots(ui.ctx());
             keep_detached_viewport_visible(ui.ctx(), vid, window.id);
             return_to_tab = ui.input(|i| i.viewport().close_requested());

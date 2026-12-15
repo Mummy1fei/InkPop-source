@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use egui::{Color32, ColorImage};
 use photocraft_cms::{Builtin, ColorSpace, Intent, Profile, Transform};
 use photocraft_codecs::{self as codecs, ChannelLayout, DecodeOptions, Format, Image, Limits};
-use photocraft_ui_egui::RecentThumbnailFn;
+use photocraft_ui_egui::{RecentThumbnail, RecentThumbnailFn};
 
 mod merged;
 
@@ -22,7 +22,7 @@ const LIMITS: Limits = Limits { max_width: 16384, max_height: 16384, max_pixels:
 
 struct Request {
     path: PathBuf,
-    reply: Sender<Option<ColorImage>>,
+    reply: Sender<RecentThumbnail>,
 }
 
 /// One worker per service, eight queued requests at most. Calling this closure performs no I/O
@@ -32,22 +32,23 @@ pub(crate) fn service() -> RecentThumbnailFn {
     let started = std::thread::Builder::new().name("recent-previews".into()).spawn(move || {
         let mut cache = Cache::default();
         while let Ok(request) = rx.recv() {
-            let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cache.load(&request.path))).ok().flatten();
+            let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cache.load(&request.path, &request.reply)))
+                .unwrap_or(RecentThumbnail::Available(None));
             let _ = request.reply.send(image);
         }
     });
     // Dropping the JoinHandle detaches the worker; dropping the service closes its bounded queue.
     let available = started.is_ok();
-    Box::new(move |path: &str| -> Receiver<Option<ColorImage>> {
+    Box::new(move |path: &str| -> Receiver<RecentThumbnail> {
         let (reply, result) = mpsc::channel();
         let request = Request { path: PathBuf::from(path), reply };
         if available {
             if let Err(error) = tx.try_send(request) {
                 let (mpsc::TrySendError::Full(request) | mpsc::TrySendError::Disconnected(request)) = error;
-                let _ = request.reply.send(None);
+                let _ = request.reply.send(RecentThumbnail::Available(None));
             }
         } else {
-            let _ = request.reply.send(None);
+            let _ = request.reply.send(RecentThumbnail::Available(None));
         }
         result
     })
@@ -64,12 +65,29 @@ struct Key {
 struct Cache(VecDeque<(Key, Option<ColorImage>)>);
 
 impl Cache {
-    fn load(&mut self, path: &Path) -> Option<ColorImage> {
-        let mut file = File::open(path).ok()?;
-        let meta = file.metadata().ok()?;
+    fn load(&mut self, path: &Path, reply: &Sender<RecentThumbnail>) -> RecentThumbnail {
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(error) => return unavailable_preview(error.kind()),
+        };
         if !meta.is_file() {
-            return None;
+            return RecentThumbnail::Missing;
         }
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) => return unavailable_preview(error.kind()),
+        };
+        match file.metadata() {
+            Ok(meta) if meta.is_file() => {
+                let _ = reply.send(RecentThumbnail::Loading);
+                RecentThumbnail::Available(self.decode(path, &mut file, &meta))
+            }
+            Ok(_) => RecentThumbnail::Missing,
+            Err(_) => RecentThumbnail::Available(None),
+        }
+    }
+
+    fn decode(&mut self, path: &Path, file: &mut File, meta: &std::fs::Metadata) -> Option<ColorImage> {
         let key = Key { path: path.to_owned(), modified: meta.modified().ok()?, len: meta.len() };
         if let Some(index) = self.0.iter().position(|(cached, _)| *cached == key) {
             let entry = self.0.remove(index)?;
@@ -79,7 +97,7 @@ impl Cache {
         }
         // Do not retain stale versions of a path in addition to the current version.
         self.0.retain(|(old, _)| old.path != key.path);
-        let image = load(&mut file, key.len, path.extension().and_then(|ext| ext.to_str()).unwrap_or(""));
+        let image = load(file, key.len, path.extension().and_then(|ext| ext.to_str()).unwrap_or(""));
         self.remember(key, image.clone());
         image
     }
@@ -89,6 +107,13 @@ impl Cache {
         while self.0.len() > CACHE_ENTRIES {
             self.0.pop_front();
         }
+    }
+}
+
+fn unavailable_preview(kind: ErrorKind) -> RecentThumbnail {
+    match kind {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => RecentThumbnail::Missing,
+        _ => RecentThumbnail::Available(None),
     }
 }
 

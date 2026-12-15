@@ -9,6 +9,8 @@ use photocraft_doc::{Document, LayerContent};
 use photocraft_geom::Rect as DRect;
 use serde_json::json;
 
+mod polygon_close;
+
 use crate::PhotocraftApp;
 use crate::state::{ObjectSelectionShape, Tool, View};
 
@@ -245,15 +247,19 @@ fn visible_crosshair(icon: egui::CursorIcon, painter: &egui::Painter, p: Pos2, d
 
 /// Draw the active tool's toolbar glyph at the pointer.
 ///
-/// Painting tools keep their pressure-aware brush tip cursor. Every other tool uses the same
-/// embedded SVG that appears in the left toolbar, so the pointer communicates the active
-/// function instead of falling back to a platform-specific crosshair/default arrow.
+/// Painting tools keep their pressure-aware brush tip cursor. Other tools use their embedded
+/// glyph. Marquees and lassos accompany the glyph with an arrow that marks the working point.
 fn tool_glyph_cursor(ctx: &egui::Context, tool: Tool, p: Pos2) -> egui::CursorIcon {
-    if matches!(tool, Tool::Lasso | Tool::PolygonLasso | Tool::MagneticLasso) {
-        let polygonal = tool == Tool::PolygonLasso || (tool == Tool::Lasso && ctx.input(|i| i.modifiers.ctrl));
-        // A small tool symbol accompanies a directional pointer. The arrow's tip,
-        // not the middle of the lasso loop, is exactly the input coordinate.
-        let name = if polygonal { "cursor-polygon-lasso" } else { "cursor-lasso" };
+    let selection_pointer = match tool {
+        Tool::RectMarquee => Some("cursor-rect-marquee"),
+        Tool::EllipseMarquee => Some("cursor-ellipse-marquee"),
+        Tool::PolygonLasso => Some("cursor-polygon-lasso"),
+        Tool::Lasso if ctx.input(|i| i.modifiers.ctrl) => Some("cursor-polygon-lasso"),
+        Tool::Lasso | Tool::MagneticLasso => Some("cursor-lasso"),
+        _ => None,
+    };
+    if let Some(name) = selection_pointer {
+        // The arrow's upper-left tip is exactly the input coordinate.
         crate::icons::cursor(ctx, name, p, vec2(2.0, 2.0) / 32.0, 28.0);
         return egui::CursorIcon::None;
     }
@@ -502,6 +508,47 @@ impl ViewXform {
     pub fn to_doc(&self, p: Pos2) -> [f64; 2] {
         let d = self.screen_delta_to_doc(p - self.rect.center());
         [(d.x + self.center[0]) as f64, (d.y + self.center[1]) as f64]
+    }
+
+    /// At a reduced display scale, the innermost physical pixel at an image edge can
+    /// stand for several document pixels. Give selection gestures the actual edge.
+    pub(crate) fn selection_input_point(&self, app: &PhotocraftApp, p: Pos2, tool: Tool, pixels_per_point: f32, press: Option<egui::Modifiers>) -> [f64; 2] {
+        let point = self.to_doc(p);
+        let scale = f64::from(self.zoom) * f64::from(pixels_per_point);
+        if !(0.0 < scale && scale < 1.0)
+            || !matches!(tool, Tool::RectMarquee | Tool::Lasso | Tool::PolygonLasso)
+            || app.ui.transform.is_some()
+            || app.distort.active()
+            || app.drag.as_ref().is_some_and(|drag| drag.reposition || drag.sel_move.is_some())
+        {
+            return point;
+        }
+        let Some(state) = app.session.active() else { return point };
+        let size = [state.doc.size.width, state.doc.size.height];
+        let at_edge = |coord: f64, extent: u32| {
+            let far = f64::from(extent);
+            // Require a distinct nearest edge on tiny zoomed-out documents.
+            let margin = (1.0 / scale).min(far / 2.0);
+            if coord > 0.0 && coord < far && coord != far / 2.0 {
+                if coord <= margin {
+                    return 0.0;
+                }
+                if far - coord <= margin {
+                    return far;
+                }
+            }
+            coord
+        };
+        let corrected = [at_edge(point[0], size[0]), at_edge(point[1], size[1])];
+        if corrected == point {
+            return point;
+        }
+        if let Some(mods) = press.map(|mods| crate::workspace_ui::sticky_mods(app, mods))
+            && (selection_drag_kind(app, tool, point, mods).is_some() || selection_drag_kind(app, tool, corrected, mods).is_some())
+        {
+            return point;
+        }
+        corrected
     }
     pub fn screen_delta_to_doc(&self, d: Vec2) -> Vec2 {
         let d = egui::emath::Rot2::from_angle(-self.rotation.to_radians()) * d / self.zoom.max(0.0001);
@@ -1265,6 +1312,37 @@ fn documents(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 /// Maximum document-tab width in logical points, including metadata and the close button.
 const DOCUMENT_TAB_MAX_WIDTH: f32 = 280.0;
 
+fn document_tab_ink(ui: &egui::Ui, rect: Rect, t: &crate::theme::Tokens, response: &egui::Response, selected: bool) -> Color32 {
+    if t.kind.is_studio() {
+        return crate::icons::studio_tab_chrome(ui, rect, t, response, selected, t.text_dim);
+    }
+    if selected {
+        ui.painter().rect_filled(rect, t.radius_sm, t.card);
+        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.card_border), egui::StrokeKind::Inside);
+        t.text
+    } else {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, t.radius_sm, t.hover.gamma_multiply(0.5));
+        }
+        t.text_dim
+    }
+}
+
+fn document_tab_close(ui: &egui::Ui, tab: Rect, t: &crate::theme::Tokens, id: egui::Id) -> egui::Response {
+    let rect = Rect::from_center_size(egui::pos2(tab.right() - 12.0, tab.center().y), egui::vec2(16.0, 16.0));
+    let response = ui.interact(rect, id, Sense::click());
+    let tint = if t.kind.is_studio() {
+        crate::icons::studio_control_chrome(ui, rect, t, &response, false, t.text_dim)
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 4.0, t.hover);
+        t.text
+    } else {
+        t.text_faint
+    };
+    crate::icons::paint(ui, rect, "x", 11.0, tint);
+    response
+}
+
 /// The tab strip; returns where its document tabs are.
 fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
     let t = crate::theme::Tokens::get(ui.ctx());
@@ -1283,7 +1361,13 @@ fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
     let mut drag_over = None;
     let mut drag_start = None;
     let mut doc_tabs = Vec::with_capacity(tab_count);
-    let frame = egui::Frame::NONE.fill(t.canvas).inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 4 }).show(ui, |ui| {
+    let studio = t.kind.is_studio();
+    let strip_color = if studio { t.tab_strip } else { t.canvas };
+    let meta_color = if studio { t.text_dim } else { t.text_faint };
+    let frame = egui::Frame::NONE.fill(strip_color).inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 4 }).show(ui, |ui| {
+        if studio {
+            ui.set_min_width(ui.available_width());
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, st) in app.session.documents().iter().enumerate() {
@@ -1293,7 +1377,7 @@ fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
                 let sel = Some(i) == active && !focused_open;
                 let dirty_g = ui.painter().layout_no_wrap(if st.is_dirty() { " *".into() } else { String::new() }, crate::theme::medium(12.5), t.text);
                 let meta = format!("{}/{}", mode_label(&st.doc), st.doc.depth.bits());
-                let meta_g = ui.painter().layout_no_wrap(meta, egui::FontId::proportional(10.5), t.text_faint);
+                let meta_g = ui.painter().layout_no_wrap(meta, egui::FontId::proportional(10.5), meta_color);
                 let name_g = crate::tab_strip::elided(
                     ui,
                     &st.doc.name,
@@ -1309,27 +1393,16 @@ fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
                 }
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, sel, &st.doc.name));
                 doc_tabs.push(r);
-                if sel {
-                    ui.painter().rect_filled(r, t.radius_sm, t.card);
-                    ui.painter().rect_stroke(r, t.radius_sm, Stroke::new(1.0, t.card_border), egui::StrokeKind::Inside);
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(r, t.radius_sm, t.hover.gamma_multiply(0.5));
-                }
+                let color = document_tab_ink(ui, r, &t, &resp, sel);
                 if dragging.is_some_and(|p| r.contains(p)) {
                     drag_over = Some(i);
                     ui.painter().rect_stroke(r, t.radius_sm, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
                 }
-                let color = if sel { t.text } else { t.text_dim };
                 let ny = r.center().y - name_g.size().y / 2.0;
                 ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 10.0, ny), name_g.clone(), color);
                 ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 10.0 + name_g.size().x, ny), dirty_g, color);
-                ui.painter().galley(egui::pos2(r.left() + 16.0 + name_width, r.center().y - meta_g.size().y / 2.0), meta_g, t.text_faint);
-                let xr = Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(16.0, 16.0));
-                let xresp = ui.interact(xr, ui.id().with(("tabx", i)), Sense::click());
-                if xresp.hovered() {
-                    ui.painter().rect_filled(xr, 4.0, t.hover);
-                }
-                crate::icons::paint(ui, xr, "x", 11.0, if xresp.hovered() { t.text } else { t.text_faint });
+                ui.painter().galley(egui::pos2(r.left() + 16.0 + name_width, r.center().y - meta_g.size().y / 2.0), meta_g, meta_color);
+                let xresp = document_tab_close(ui, r, &t, ui.id().with(("tabx", i)));
                 if xresp.clicked() {
                     close = Some(i);
                 } else if resp.clicked() {
@@ -1342,26 +1415,16 @@ fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
             // Files opening in the background: a tab with a progress underline; × cancels.
             for (job, name, frac) in crate::jobs_ui::open_tabs(app) {
                 let sel = app.jobs.focus == Some(job);
-                let meta_g = ui.painter().layout_no_wrap(format!("{:.0}%", frac * 100.0), egui::FontId::proportional(10.5), t.text_faint);
+                let meta_g = ui.painter().layout_no_wrap(format!("{:.0}%", frac * 100.0), egui::FontId::proportional(10.5), meta_color);
                 let name_g = crate::tab_strip::elided(ui, &name, crate::theme::medium(12.5), t.text, DOCUMENT_TAB_MAX_WIDTH - meta_g.size().x - 44.0);
                 let w = name_g.size().x + meta_g.size().x + 44.0;
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
-                if sel {
-                    ui.painter().rect_filled(r, t.radius_sm, t.card);
-                    ui.painter().rect_stroke(r, t.radius_sm, Stroke::new(1.0, t.card_border), egui::StrokeKind::Inside);
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(r, t.radius_sm, t.hover.gamma_multiply(0.5));
-                }
+                let color = document_tab_ink(ui, r, &t, &resp, sel);
                 let ny = r.center().y - name_g.size().y / 2.0;
-                ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 10.0, ny), name_g.clone(), if sel { t.text } else { t.text_dim });
-                ui.painter().galley(egui::pos2(r.left() + 16.0 + name_g.size().x, r.center().y - meta_g.size().y / 2.0), meta_g, t.text_faint);
+                ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 10.0, ny), name_g.clone(), color);
+                ui.painter().galley(egui::pos2(r.left() + 16.0 + name_g.size().x, r.center().y - meta_g.size().y / 2.0), meta_g, meta_color);
                 crate::jobs_ui::tab_underline(ui, r, frac, &t);
-                let xr = Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(16.0, 16.0));
-                let xresp = ui.interact(xr, ui.id().with(("tabjobx", job.0)), Sense::click());
-                if xresp.hovered() {
-                    ui.painter().rect_filled(xr, 4.0, t.hover);
-                }
-                crate::icons::paint(ui, xr, "x", 11.0, if xresp.hovered() { t.text } else { t.text_faint });
+                let xresp = document_tab_close(ui, r, &t, ui.id().with(("tabjobx", job.0)));
                 if xresp.on_hover_text(tl!("Cancel opening")).clicked() {
                     cancel_open = Some(job);
                 } else if resp.clicked() {
@@ -1371,6 +1434,10 @@ fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
             }
         });
     });
+    if studio {
+        let edge = frame.response.rect;
+        ui.painter().line_segment([edge.left_bottom() - egui::vec2(0.0, 0.5), edge.right_bottom() - egui::vec2(0.0, 0.5)], Stroke::new(1.0, t.separator));
+    }
     if drag_start.is_some() {
         app.tab_drag = drag_start;
     }
@@ -1491,11 +1558,9 @@ fn pro_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
             drag_start = Some(i);
         }
         let sel = Some(i) == active;
-        if sel {
-            ui.painter().rect_filled(r, 0.0, t.chrome);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, 0.0, t.hover.gamma_multiply(0.35));
-        }
+        let fraction = crate::tab_strip::selection(ui, &resp, sel);
+        let hovered = if resp.hovered() { t.hover.gamma_multiply(0.35) } else { Color32::TRANSPARENT };
+        ui.painter().rect_filled(r, 0.0, crate::tab_strip::blend(hovered, t.chrome, fraction));
         if dragging.is_some_and(|p| r.contains(p)) {
             drag_over = Some(i);
             ui.painter().rect_stroke(r, 0.0, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
@@ -1507,8 +1572,9 @@ fn pro_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, sel, &title));
         xresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Close")));
         crate::icons::paint(ui, xr, "x", 10.0, if xresp.hovered() { t.text } else { t.text_faint });
-        ui.painter().galley_with_override_text_color(at + egui::vec2(g.size().x, 0.0), dirty_g, if sel { t.text } else { t.text_faint });
-        ui.painter().galley_with_override_text_color(at, g, if sel { t.text } else { t.text_faint });
+        let tint = crate::tab_strip::blend(t.text_faint, t.text, fraction);
+        ui.painter().galley_with_override_text_color(at + egui::vec2(g.size().x, 0.0), dirty_g, tint);
+        ui.painter().galley_with_override_text_color(at, g, tint);
         if xresp.clicked() {
             close = Some(i);
         } else if resp.clicked() {
@@ -1718,17 +1784,47 @@ fn hdr_preview(app: &PhotocraftApp, doc: &photocraft_doc::Document) -> Option<[f
     app.session.color.hdr_preview(doc).map(|h| [h.exposure, h.gamma])
 }
 
+fn studio_document_edge(painter: &egui::Painter, xf: &ViewXform, bounds: DRect, rect: Rect, t: &crate::theme::Tokens) {
+    let ring = Stroke::new(1.0, t.studio_document_ring());
+    if xf.rotation == 0.0 {
+        if !t.dark() {
+            for (shadow, inset) in crate::theme::STUDIO_DOCUMENT_SHADOWS {
+                let contact = rect.shrink(inset);
+                if contact.is_positive() {
+                    painter.add(shadow.as_shape(contact, 0));
+                }
+            }
+        }
+        // Keep the ring outside the document so it cannot tint artwork or its transparency grid.
+        painter.rect_stroke(rect, 0.0, ring, egui::StrokeKind::Outside);
+    } else {
+        let [a, b, c, d] = xf.doc_corners(bounds);
+        let dx = (b - a).normalized() * 0.5;
+        let dy = (d - a).normalized() * 0.5;
+        painter.add(egui::Shape::closed_line(vec![a - dx - dy, b + dx - dy, c + dx + dy, d - dx + dy], ring));
+    }
+}
+
 /// Draw one canvas view and handle its input. `primary` = editable active document view.
 pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect: Rect, mut view: View, primary: bool) -> View {
     let ctx = ui.ctx().clone();
+    let full = rect;
+    let rect = if primary { crate::rulers::content_rect(app, rect) } else { rect };
+    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    if app.session.active_index() == Some(idx) {
+        cancel_stale_polygon(app);
+        let keyboard_available = response.has_focus() || !ctx.egui_wants_keyboard_input();
+        if polygon_close::modifier_tap(app, &ctx, primary && ui.is_enabled(), keyboard_available) {
+            commit_polygon(app);
+            ctx.request_repaint();
+        }
+    }
     // The display this window is on: its monitor profile (#569). A document window on a display
     // the last reading didn't know asks for a new one.
     let output = crate::monitor_status::view_display(app, &ctx);
     if !primary {
         crate::monitor_status::check_window(app, &ctx);
     }
-    let full = rect;
-    let rect = if primary { crate::rulers::content_rect(app, rect) } else { rect };
     let doc = app.session.documents()[idx].doc.clone();
     let size = [doc.size.width, doc.size.height];
     if view.doc_size != size {
@@ -1748,7 +1844,6 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     let flip = app.ui.view.flip_horizontal;
     let xf = ViewXform { rotation: view.rotation, rect, zoom: view.zoom, center: view.center, flip };
     let pixel_grid = app.ui.view.shows(app.ui.view.show.pixel_grid);
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     crate::layer_transfer::cancel_canvas_move(app, &ctx, doc.id);
 
@@ -1760,8 +1855,14 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     }
     let border = app.session.prefs().interface.canvas_border;
     let drop_shadow = border == photocraft_engine::prefs::CanvasBorder::DropShadow;
+    let t = crate::theme::Tokens::get(&ctx);
+    let studio = t.kind.is_studio();
     // Drop shadow, checkerboard, document image.
     let img_rect = xf.doc_rect(doc.bounds());
+    if studio && drop_shadow && img_rect.is_positive() && !doc.has_artboards() {
+        studio_document_edge(&painter, &xf, doc.bounds(), img_rect, &t);
+    }
+    let legacy_shadow = !studio && !t.bevel && drop_shadow;
     // Live adjustment previews on big documents use a downsampled proxy (see proxy.rs).
     let mut on_gpu = false;
     let mut direct_gpu = false;
@@ -1779,10 +1880,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
             doc_size: [doc.size.width.div_ceil(k), doc.size.height.div_ceil(k)],
             zoom: view.zoom * k as f32,
             center: [view.center[0] / k as f32, view.center[1] / k as f32],
-            shadow: {
-                let t = crate::theme::Tokens::get(&ctx);
-                !t.bevel && !t.pro && drop_shadow
-            },
+            shadow: legacy_shadow && !t.pro,
             pixel_grid: false,
             view_key: egui::Id::new(("pc-canvas-proxy", ctx.viewport_id(), idx)).value(),
             display: sync_display_lut(app, &doc, key, output),
@@ -1801,10 +1899,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
             doc_size: [doc.size.width, doc.size.height],
             zoom: view.zoom,
             center: view.center,
-            shadow: {
-                let t = crate::theme::Tokens::get(&ctx);
-                !t.bevel && !t.pro && drop_shadow
-            },
+            shadow: legacy_shadow && !t.pro,
             pixel_grid,
             view_key: egui::Id::new(("pc-canvas", ctx.viewport_id(), idx)).value(),
             display: sync_display_lut(app, &doc, doc.id.0, output),
@@ -1813,7 +1908,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
         };
         crate::gpu_canvas::GpuCanvas::paint(&painter, rect, params);
     } else {
-        if !crate::theme::Tokens::get(&ctx).bevel && drop_shadow && view.rotation == 0.0 {
+        if legacy_shadow && view.rotation == 0.0 {
             painter.add(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(img_rect, 0));
         }
         match app.session.prefs().transparency_and_gamut.square() {
@@ -2097,6 +2192,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
         view.center[1] -= d.y;
     } else if primary && tool != Tool::RotateView {
         let mods = ui.input(|i| i.modifiers);
+        let pixels_per_point = ctx.pixels_per_point();
         // Tools follow the left button; the right one opens the Brush Preset picker or erases
         // (Preferences › Tools, `paint_mouse`).
         crate::paint_mouse::sync_tool_smoothing(app);
@@ -2153,8 +2249,13 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
         let gesture_frame = buttons.started || buttons.dragged || buttons.stopped || buttons.clicked;
         let gesture_active_before = app.drag.is_some();
         let recover_eyedropper = alt_sample_tool(tool) && app.ui.transform.is_none() && !crate::hold_keys::keyboard_protected(app, &ctx);
-        let primary_press =
-            crate::hold_keys::canvas_primary_press_modifiers(app, &response, (doc.id, tool), tool == Tool::Move || alt_sample_tool(tool), recover_eyedropper);
+        let primary_press = crate::hold_keys::canvas_primary_press_modifiers(
+            app,
+            &response,
+            (doc.id, tool),
+            matches!(tool, Tool::Move | Tool::PolygonLasso) || alt_sample_tool(tool),
+            recover_eyedropper,
+        );
         let raw_alt_move = if tool == Tool::Move && !buttons.started {
             crate::layer_transfer::canvas_move_press(app, &response).filter(|(p, _)| {
                 let [x, y] = xf.to_doc(*p);
@@ -2177,9 +2278,9 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
             if tool == Tool::Move && app.ui.transform.is_none() {
                 begin_transform_controls_at(app, &ctx, &xf, p);
             }
-            let d = xf.to_doc(p);
             let pressure = ui.input(|i| pointer_start_pressure(&i.events, p, app.stylus.pressure_at_press(p), app.stylus.use_pressure));
             let start_mods = if tool == Tool::Move { press.unwrap_or(mods) } else { sampling_start_modifiers(app, tool, press, mods) };
+            let d = xf.selection_input_point(app, p, tool, pixels_per_point, Some(start_mods));
             tool_event_for_canvas(app, ToolEvent::Down { x: d[0], y: d[1], pressure }, start_mods, tool, temporary == Some(crate::hold_keys::Temporary::Move));
             crate::layer_transfer::arm_canvas_move(app, &ctx, doc.id);
         }
@@ -2258,7 +2359,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
                 pressure_by_pos.insert((pos.x.to_bits(), pos.y.to_bits()), pressure);
             }
             for p in positions {
-                let d = xf.to_doc(p);
+                let d = xf.selection_input_point(app, p, tool, pixels_per_point, None);
                 let pressure = pressure_by_pos.get(&(p.x.to_bits(), p.y.to_bits())).copied().unwrap_or_else(|| app.stylus.pressure());
                 tool_event_for_canvas(app, ToolEvent::Move { x: d[0], y: d[1], pressure }, mods, tool, temporary == Some(crate::hold_keys::Temporary::Move));
             }
@@ -2274,7 +2375,7 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
         if buttons.stopped || move_release.is_some() {
             let p = move_release
                 .or_else(|| response.interact_pointer_pos())
-                .map(|p| xf.to_doc(p))
+                .map(|p| xf.selection_input_point(app, p, tool, pixels_per_point, None))
                 .or_else(|| app.drag.as_ref().and_then(|d| d.points.last().map(|q| [q[0], q[1]])));
             if let Some(d) = p {
                 tool_event_for_canvas(app, ToolEvent::Up { x: d[0], y: d[1] }, mods, tool, temporary == Some(crate::hold_keys::Temporary::Move));
@@ -2286,8 +2387,12 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
         {
             let click_button = if app.secondary_erase { PointerButton::Secondary } else { PointerButton::Primary };
             let click_mods = ui.input(|i| pointer_button_modifiers(&i.events, click_button)).unwrap_or(mods);
-            let click_mods = if click_button == PointerButton::Primary { sampling_start_modifiers(app, tool, primary_press, click_mods) } else { click_mods };
-            let d = xf.to_doc(p);
+            let click_mods = match (click_button, tool) {
+                (PointerButton::Primary, Tool::PolygonLasso) => primary_press.unwrap_or(click_mods),
+                (PointerButton::Primary, _) => sampling_start_modifiers(app, tool, primary_press, click_mods),
+                _ => click_mods,
+            };
+            let d = xf.selection_input_point(app, p, tool, pixels_per_point, Some(click_mods));
             match tool {
                 Tool::Zoom => {
                     let nz = zoom_step(view.zoom, if zoom_out(click_mods.alt) { -1 } else { 1 });
@@ -2302,7 +2407,9 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
                 // Double-clicking closes the polygonal lasso: the first click placed the last
                 // vertex (or already closed it), so the second never starts a new polygon. egui
                 // reports it as a triple click when a vertex went down shortly before.
-                Tool::PolygonLasso if response.double_clicked() || response.triple_clicked() => commit_polygon(app),
+                Tool::PolygonLasso if !polygon_close::only_control(click_mods) && (response.double_clicked() || response.triple_clicked()) => {
+                    commit_polygon(app);
+                }
                 // The same for the Magnetic Lasso: along the edges, or straight with ⌥.
                 Tool::MagneticLasso if response.double_clicked() || response.triple_clicked() => crate::magnetic_lasso_ui::close(app, mods.alt),
                 _ => {
@@ -2664,7 +2771,8 @@ fn draw_tool_state(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform,
     if !app.ui.polygon.is_empty() {
         let mut pts: Vec<Pos2> = app.ui.polygon.iter().map(|p| xf.to_screen(p[0] as f32, p[1] as f32)).collect();
         if let Some(h) = hover {
-            pts.push(h);
+            let [x, y] = xf.selection_input_point(app, h, Tool::PolygonLasso, painter.ctx().pixels_per_point(), None);
+            pts.push(xf.to_screen(x as f32, y as f32));
         }
         crate::tool_feedback::draw_ants(painter, &pts, false);
         for p in pts.iter().take(app.ui.polygon.len()) {
@@ -2756,7 +2864,12 @@ fn draw_drag_preview(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &View
         return;
     }
     let last = d.points.last().map(|p| [p[0], p[1]]).unwrap_or(d.start);
-    let marquee = matches!(d.tool, Tool::RectMarquee | Tool::EllipseMarquee).then(|| marquee_corners(&app.ui.tool_options, d, last));
+    let marquee = if matches!(d.tool, Tool::RectMarquee | Tool::EllipseMarquee) {
+        let Some(state) = app.session.active() else { return };
+        Some(marquee_bounds_v80::bounded_corners(&app.ui.tool_options, d, last, [state.doc.size.width, state.doc.size.height]))
+    } else {
+        None
+    };
     if let Some(corners) = marquee
         && let Some(state) = app.session.active()
     {
@@ -2802,7 +2915,15 @@ fn draw_drag_preview(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &View
                 painter.circle_stroke(*p, 5.0, Stroke::new(1.0, Color32::WHITE));
             }
         }
-        Tool::RectMarquee | Tool::EllipseMarquee | Tool::ObjectSelection => {
+        Tool::RectMarquee => {
+            let (Some(corners), Some(state)) = (marquee, app.session.active()) else { return };
+            let [x0, y0, x1, y1] = marquee_bounds_v80::clipped_readout(corners, [state.doc.size.width, state.doc.size.height]);
+            let bounds = DRect::new(x0 as i32, y0 as i32, x1 as i32, y1 as i32);
+            if !bounds.is_empty() {
+                crate::tool_feedback::draw_ants(painter, &xf.doc_corners(bounds), true);
+            }
+        }
+        Tool::EllipseMarquee | Tool::ObjectSelection => {
             // Marching ants, visible on any pixels (#172).
             let (mut a, mut b) = marquee.unwrap_or((d.start, last));
             if d.tool == Tool::ObjectSelection
@@ -3415,7 +3536,8 @@ pub(crate) fn finish_gesture(app: &mut PhotocraftApp, d: Drag) {
             }
         }
         Tool::RectMarquee | Tool::EllipseMarquee => {
-            let (a, b) = marquee_corners(&app.ui.tool_options, &d, [end[0], end[1]]);
+            let Some(state) = app.session.active() else { return };
+            let (a, b) = marquee_bounds_v80::bounded_corners(&app.ui.tool_options, &d, [end[0], end[1]], [state.doc.size.width, state.doc.size.height]);
             let [x0, y0, x1, y1] = marquee_px(a, b);
             if x1 - x0 < 2.0 || y1 - y0 < 2.0 {
                 if app.session.is_enabled("select.deselect") {
@@ -3477,6 +3599,7 @@ pub(crate) fn selection_mode(app: &PhotocraftApp, m: egui::Modifiers) -> &'stati
 /// first click fixes the selection mode; a new-selection polygon hides the old outline while it is
 /// drawn, and replaces it in one history step when it closes.
 fn polygon_click(app: &mut PhotocraftApp, x: f64, y: f64, mods: egui::Modifiers) {
+    cancel_stale_polygon(app);
     let close = app
         .ui
         .polygon
@@ -3488,8 +3611,33 @@ fn polygon_click(app: &mut PhotocraftApp, x: f64, y: f64, mods: egui::Modifiers)
     }
     if app.ui.polygon.is_empty() {
         app.ui.polygon_mode = selection_mode(app, mods).into();
+        app.polygon_document = app.session.active().map(|st| st.doc.id);
     }
-    app.ui.polygon.push([x, y]);
+    let point = [x, y];
+    // Ctrl-click is a click at the final endpoint followed by closure. With only the
+    // start point placed it still adds a second point so the outline can continue.
+    if polygon_close::only_control(mods) && app.ui.polygon.len() >= 2 {
+        if app.ui.polygon.last() != Some(&point) && app.ui.polygon.first() != Some(&point) {
+            app.ui.polygon.push(point);
+        }
+        if app.ui.polygon.len() >= 3 {
+            commit_polygon(app);
+        }
+    } else {
+        app.ui.polygon.push(point);
+    }
+}
+
+pub(crate) fn cancel_polygon(app: &mut PhotocraftApp) {
+    app.ui.polygon.clear();
+    app.ui.polygon_mode.clear();
+    app.polygon_document = None;
+}
+
+pub(crate) fn cancel_stale_polygon(app: &mut PhotocraftApp) {
+    if app.polygon_document.is_some() && (app.ui.tool != Tool::PolygonLasso || app.polygon_document != app.session.active().map(|st| st.doc.id)) {
+        cancel_polygon(app);
+    }
 }
 
 /// A new-selection polygonal (or magnetic) lasso is being drawn, so the selection it will replace
@@ -3500,8 +3648,10 @@ pub fn polygon_replaces_selection(app: &PhotocraftApp) -> bool {
 
 /// Close the polygonal lasso and make the selection in the mode it started in.
 pub fn commit_polygon(app: &mut PhotocraftApp) {
+    cancel_stale_polygon(app);
     let pts = std::mem::take(&mut app.ui.polygon);
     let mode = std::mem::take(&mut app.ui.polygon_mode);
+    app.polygon_document = None;
     if pts.len() >= 3 {
         let mode = if mode.is_empty() { selection_mode(app, egui::Modifiers::NONE).to_owned() } else { mode };
         let o = &app.ui.tool_options;

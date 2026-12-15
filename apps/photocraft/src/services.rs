@@ -96,6 +96,12 @@ fn save_filters(suggested: &str) -> Vec<(&'static str, &'static [&'static str])>
     v
 }
 
+fn save_dialog_directory(suggested: &Path) -> Option<&Path> {
+    // A relative suggestion can be a logical path from automation's scoped
+    // workspace. Only a concrete desktop path can set the native folder.
+    suggested.parent().filter(|path| path.is_absolute() && path.is_dir())
+}
+
 /// Per-user settings directory: `PHOTOCRAFT_CONFIG_DIR`, else `<exe dir>/PhotoCraftData` in
 /// portable mode, else the platform convention. Everything the app persists lives under it; see
 /// [`crate::app_dirs`].
@@ -309,6 +315,7 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>, cc
     let colors_open = rfd::FileDialog::new().set_parent(cc).add_filter("InkPop Color Palette", &["json"]);
     let colors_save = colors_open.clone();
     let lut_open = rfd::FileDialog::new().set_parent(cc).add_filter("LUT", lut_v75::EXTENSIONS);
+    let layer_png_folder = rfd::FileDialog::new().set_parent(cc);
     let automation_read = automation.clone().map(|workspace| {
         Box::new(move |path: &str| {
             let bytes = workspace.read(path).map_err(|error| error.to_string())?;
@@ -393,10 +400,17 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>, cc
             for (name, exts) in save_filters(suggested) {
                 d = d.add_filter(name, exts);
             }
+            if let Some(directory) = save_dialog_directory(p) {
+                d = d.set_directory(directory);
+            }
             if let Some(name) = p.file_name() {
                 d = d.set_file_name(name.to_string_lossy());
             }
             Some(d.save_file()?.to_string_lossy().to_string())
+        })),
+        pick_layer_png_folder: Some(Box::new(move || {
+            let title = photocraft_ui_egui::i18n::tr(photocraft_ui_egui::i18n::current(), "Choose a Folder for Layer PNGs");
+            layer_png_folder.clone().set_title(title).pick_folder().map(|path| path.to_string_lossy().into_owned())
         })),
         pick_save_workspace: Some(Box::new(move |suggested: &str| {
             Some(workspace_save.clone().set_file_name(suggested).save_file()?.to_string_lossy().into_owned())
@@ -610,6 +624,16 @@ mod tests {
             assert!(save_filters(&format!("photo.{ext}"))[0].1.contains(&ext), "{ext}");
         }
         assert_eq!(save_filters("地图.psd")[0].0, "Photoshop");
+    }
+
+    #[test]
+    fn save_dialog_uses_an_existing_suggested_parent_and_preserves_system_default_without_one() {
+        let current = std::path::absolute(std::env::temp_dir()).unwrap();
+        assert_eq!(save_dialog_directory(&current.join("图像.psd")), Some(current.as_path()));
+        assert!(save_dialog_directory(Path::new("Untitled.psd")).is_none());
+        let missing = current.join(format!("inkpop-missing-save-parent-v136-{}", std::process::id()));
+        assert!(save_dialog_directory(&missing.join("图像.psd")).is_none());
+        assert!(save_dialog_directory(Path::new("./图像.psd")).is_none());
     }
 
     const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];

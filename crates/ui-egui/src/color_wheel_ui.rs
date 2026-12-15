@@ -1,5 +1,5 @@
 //! Hue ring and a saturation/value triangle.
-use egui::{Color32, Pos2, Sense, Stroke, Ui, Vec2, ecolor::Hsva, vec2};
+use egui::{Color32, Pos2, Sense, Stroke, Ui, Vec2, vec2};
 
 /// Custom meshes do not get epaint's path antialiasing. Keep a one-physical-pixel
 /// coverage fringe on both ring edges and the SV triangle, independent of DPI.
@@ -14,6 +14,11 @@ fn ring_segments(radius: f32, pixels_per_point: f32) -> u32 {
     (std::f32::consts::TAU * (physical_radius.max(0.0) / 0.8).sqrt()).ceil().clamp(96.0, 1024.0) as u32
 }
 
+// Both the numeric HSB controls and the foreground colour use encoded sRGB.
+fn encoded_hue(turns: f32) -> Color32 {
+    crate::color_panel_ui::bytes(crate::color_picker_ui::hsv_to_rgb(turns * 360.0, 1.0, 1.0))
+}
+
 fn ring_mesh(center: Pos2, radius: f32, inner: f32, pixels_per_point: f32) -> egui::Mesh {
     let fringe = pixel_size(pixels_per_point) * 0.5;
     let segments = ring_segments(radius, pixels_per_point);
@@ -21,7 +26,7 @@ fn ring_mesh(center: Pos2, radius: f32, inner: f32, pixels_per_point: f32) -> eg
     for i in 0..=segments {
         let h = i as f32 / segments as f32;
         let dir = Vec2::angled(h * std::f32::consts::TAU);
-        let color = Color32::from(Hsva::new(h, 1.0, 1.0, 1.0));
+        let color = encoded_hue(h);
         for (r, c) in [(radius + fringe, Color32::TRANSPARENT), (radius - fringe, color), (inner + fringe, color), (inner - fringe, Color32::TRANSPARENT)] {
             mesh.colored_vertex(center + dir * r, c);
         }
@@ -38,7 +43,7 @@ fn ring_mesh(center: Pos2, radius: f32, inner: f32, pixels_per_point: f32) -> eg
 }
 
 fn triangle_mesh(triangle: [Pos2; 3], hue: f32, pixels_per_point: f32) -> egui::Mesh {
-    let colors = [Color32::from(Hsva::new(hue, 1.0, 1.0, 1.0)), Color32::WHITE, Color32::BLACK];
+    let colors = [encoded_hue(hue), Color32::WHITE, Color32::BLACK];
     let [a, b, c] = triangle;
     let orientation = ((b - a).x * (c - a).y - (b - a).y * (c - a).x).signum();
     let normal = |from: Pos2, to: Pos2| {
@@ -88,7 +93,7 @@ fn weights(p: Pos2, triangle: [Pos2; 3]) -> [f32; 3] {
     }
     w
 }
-pub(crate) fn show(ui: &mut Ui, hsv: &mut Hsva) -> bool {
+pub(crate) fn show(ui: &mut Ui, hsv: &mut [f32; 3]) -> bool {
     let side = ui.available_width().clamp(120.0, 240.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
     ui.data_mut(|d| d.insert_temp(egui::Id::new("color-wheel-rect"), rect));
@@ -106,20 +111,20 @@ pub(crate) fn show(ui: &mut Ui, hsv: &mut Hsva) -> bool {
         }
         let ring = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or((p - center).length() > inner);
         if ring {
-            hsv.h = (p - center).angle().rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+            hsv[0] = (p - center).angle().to_degrees().rem_euclid(360.0);
         } else {
             let [h, w, _] = weights(p, tri);
-            hsv.v = (h + w).clamp(0.0, 1.0);
-            hsv.s = if hsv.v > 0.0 { (h / hsv.v).clamp(0.0, 1.0) } else { 0.0 };
+            hsv[2] = (h + w).clamp(0.0, 1.0);
+            hsv[1] = if hsv[2] > 0.0 { (h / hsv[2]).clamp(0.0, 1.0) } else { 0.0 };
         }
         changed = true;
     }
     ui.painter().add(ring_mesh(center, radius, inner, ui.pixels_per_point()));
-    ui.painter().add(triangle_mesh(tri, hsv.h, ui.pixels_per_point()));
-    let hw = hsv.s * hsv.v;
-    let ww = (1.0 - hsv.s) * hsv.v;
+    ui.painter().add(triangle_mesh(tri, hsv[0] / 360.0, ui.pixels_per_point()));
+    let hw = hsv[1] * hsv[2];
+    let ww = (1.0 - hsv[1]) * hsv[2];
     let knob = tri[0] + (tri[1] - tri[0]) * ww + (tri[2] - tri[0]) * (1.0 - hw - ww);
-    for p in [knob, center + Vec2::angled(hsv.h * std::f32::consts::TAU) * (radius + inner) * 0.5] {
+    for p in [knob, center + Vec2::angled(hsv[0].to_radians()) * (radius + inner) * 0.5] {
         ui.painter().circle_stroke(p, 4.5, Stroke::new(2.5, Color32::BLACK));
         ui.painter().circle_stroke(p, 4.5, Stroke::new(1.0, Color32::WHITE));
     }

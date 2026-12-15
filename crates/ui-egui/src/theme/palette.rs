@@ -74,7 +74,8 @@ fn token_color(t: &Tokens, slot: ColorSlot) -> Color32 {
         }
         MenuText | Text => t.text,
         Field | ProgressTrack | ScrollbarTrack => t.field,
-        FieldBorder | SliderTrack => t.field_border,
+        FieldBorder => t.input_border,
+        SliderTrack => t.field_border,
         Pressed => t.pressed,
         TextDim => t.text_dim,
         TextFaint => t.text_faint,
@@ -121,7 +122,10 @@ fn resolved_tokens(kind: ThemeKind, colors: &BTreeMap<ColorSlot, PaletteRgb>) ->
             Card => t.card = c,
             CardBorder => t.card_border = c,
             Field => t.field = c,
-            FieldBorder => t.field_border = c,
+            FieldBorder => {
+                t.field_border = c;
+                t.input_border = c;
+            }
             Hover => t.hover = c,
             Pressed => t.pressed = c,
             Text => t.text = c,
@@ -134,6 +138,7 @@ fn resolved_tokens(kind: ThemeKind, colors: &BTreeMap<ColorSlot, PaletteRgb>) ->
                 // focus/selection treatments into a solid block unless Selection is overridden.
                 if !colors.contains_key(&Selection) {
                     t.accent_soft = with_alpha(c, t.accent_soft.a());
+                    t.row_selected = t.accent_soft;
                 }
                 t.accent_border = with_alpha(c, t.accent_border.a());
             }

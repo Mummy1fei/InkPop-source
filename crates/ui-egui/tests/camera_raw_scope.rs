@@ -171,7 +171,9 @@ fn raw_icon_pages_keep_parameters_and_only_show_the_selected_controls() {
             assert_eq!(after["maskEditor"]["selected"], 0);
             assert_eq!(after["maskEditor"]["editing"], true);
             assert_eq!(h.query_by_label("保存").is_some(), tab == "presets");
-            assert_eq!(h.query_by_label("自动选择").is_some(), tab == "masks");
+            // A radial mask has no automatic-selection component. Check the panel's creation button.
+            let create_mask = photocraft_ui_egui::i18n::tr(photocraft_ui_egui::i18n::current(), "＋ Create New Mask");
+            assert_eq!(h.query_by_label(create_mask).is_some(), tab == "masks");
         }
         let before = inspect(&h);
         assert!(menu(h.state_mut(), &ctx, json!({"ui":{"tab":"invalid", "set":{"exposure":3}}})).is_err());

@@ -168,6 +168,13 @@ impl DetailPreview {
         self.interactive_proxy = Some(InteractiveProxy { revision, width, height, original, processed });
     }
 
+    pub(crate) fn clear_interactive_proxy(&mut self) {
+        self.interactive_proxy = None;
+        self.interactive_pending = None;
+        self.interactive_key = None;
+        self.interactive_failed = None;
+    }
+
     pub(crate) fn work_pixels(&self) -> u64 {
         if self.pending.is_some() { self.pending_work_area.width() as u64 * self.pending_work_area.height() as u64 } else { 0 }
     }
@@ -402,6 +409,10 @@ impl DetailPreview {
         // pixels in one bounded worker, and keep its honest approximate/revision metadata.
         let proxy_revision = self.interactive_proxy.as_ref().map_or(0, |proxy| proxy.revision);
         let exact_current = self.result.as_ref().is_some_and(|(r, _)| *r >= proxy_revision);
+        if !original && params.has_optical_resampling() && self.result.as_ref().is_none_or(|(r, _)| *r != revision) {
+            self.crop = None;
+            return false;
+        }
         let preserve_source_detail = params.sharpen_amount == 0.0
             && params.noise_luminance == 0.0
             && params.noise_color == 0.0
@@ -582,6 +593,7 @@ fn pointwise(params: &CameraRaw) -> bool {
         && params.noise_color == 0.0
         && params.grain_amount == 0.0
         && params.vignette_amount == 0.0
+        && !params.has_spatial_optics()
         && params.local_adjustments.is_empty()
 }
 

@@ -120,6 +120,10 @@ impl Widget for Checkbox<'_> {
             }
         });
 
+        if let Some(rows) = &ui.menu_motion && text.is_some() {
+            rows.lock().paint(ui, &prepared.response, &mut prepared.sized.frame, false, true);
+        }
+
         if ui.is_rect_visible(prepared.response.rect) {
             prepared.fallback_text_color = text_style.color;
             let response = prepared.paint(ui);

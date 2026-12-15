@@ -35,3 +35,18 @@ fn explicit_smart_preference_marks_intent_and_survives_serialization_v89() {
     assert!(!restored.prefs().general.always_create_smart_objects_when_placing);
     assert_eq!(restored.prefs().general.place_mode_version, 1);
 }
+
+#[test]
+fn transform_after_placing_defaults_off_for_new_and_saved_settings_v143() {
+    assert!(!General::default().transform_after_placing);
+    let mut session = Session::new();
+    session.load_prefs_json(r#"{"general":{"placeModeVersion":1,"alwaysCreateSmartObjectsWhenPlacing":true}}"#).unwrap();
+    assert!(!session.prefs().general.transform_after_placing);
+    assert!(session.prefs().general.always_create_smart_objects_when_placing);
+    session.execute("prefs.set", json!({"path":"general.transformAfterPlacing","value":true})).unwrap();
+    let mut restored = Session::new();
+    restored.load_prefs_json(&session.prefs_to_json()).unwrap();
+    assert!(restored.prefs().general.transform_after_placing);
+    restored.execute("prefs.reset", json!({"path":"general"})).unwrap();
+    assert!(!restored.prefs().general.transform_after_placing);
+}

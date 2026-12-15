@@ -849,6 +849,7 @@
 	Clear Samples	清除取樣
 	Click sets foreground · right-click sets background	按一下設為前景色 · 按右鍵設為背景色
 	Click the first point or press {key} to close · Esc cancels	按一下第一個點或按 {key} 以閉合 · Esc 取消
+	Tap {key} to close · Esc cancels	輕按 {key} 閉合 · Esc 取消
 	Click to add a point · drag off or {key}-click or Delete to remove	按一下新增點 · 拖出、{key}+按一下或按 Delete 以移除
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	按一下套用，{key}+按一下清除覆寫，連按兩下開啟樣式選項
 	Click to edit the gradient	按一下以編輯漸層
@@ -1717,6 +1718,7 @@
 	Allow scripts to connect	允許指令碼連線
 	Always	一律
 	Always create smart objects when placing	置入時一律建立智慧型物件
+	Enter Free Transform after placing	置入後進入任意變形
 	Animated zoom	動畫縮放
 	Apply auto tone	套用自動色調
 	Ask	詢問
@@ -2539,3 +2541,66 @@ cameraRaw	Blending	混合
 	Drag the center to move, the edge to resize, or just outside to rotate.	拖曳中心可移動，拖曳邊緣可縮放，在邊緣外側拖曳可旋轉。
 	Drag in the direction of the gradient.	沿漸層方向拖曳。
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	拖曳端點調整漸層，拖曳中點可移動。
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	選擇圖層 PNG 的儲存資料夾
+	Layer PNG folder export is unavailable on this platform	此平台暫不支援將多個圖層匯出至資料夾
+	The document selected for PNG export is no longer active	要匯出 PNG 的文件已不再處於使用中狀態
+	Exported {exported} layers as PNG	已將 {exported} 個圖層匯出為 PNG
+	Exported {exported} of {requested} layers as PNG	已將 {requested} 個圖層中的 {exported} 個匯出為 PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	光學
+cameraRaw	Distortion	扭曲度
+cameraRaw	Chromatic Aberration	色差
+cameraRaw	Lens Blur	鏡頭模糊
+cameraRaw	Blur Amount	模糊量
+cameraRaw	Bokeh Shape	散景形狀
+cameraRaw	Circle	圓形
+cameraRaw	Hexagon	六邊形
+cameraRaw	Octagon	八邊形
+cameraRaw	Bokeh Boost	散景增強
+cameraRaw	Focus Range	焦點範圍
+cameraRaw	Pick Focus Point	在畫面中選取焦點
+cameraRaw	Click the image to set focus.	點擊影像以設定焦點。
+cameraRaw	Focus X	焦點 X
+cameraRaw	Focus Y	焦點 Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	徑向縮放色彩色版，產生彩色邊緣。正值放大紅色色版並縮小藍色色版，負值反轉方向。
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	正值使畫面中部向外擴張，負值使中部向內收縮。影像四邊維持固定。
+cameraRaw	Film Simulation	底片模擬
+cameraRaw	Fotufilm color and tone profiles	Fotufilm 的色彩與色調描述檔
+cameraRaw	Color Negative	彩色負片
+cameraRaw	Color Reversal	彩色正片
+cameraRaw	Black and White	黑白底片
+cameraRaw	Motion Picture	電影底片
+cameraRaw	Instant Film	即時成像底片
+cameraRaw	Infrared Film	紅外線底片
+cameraRaw	No matching film stocks	找不到符合的底片
+cameraRaw	Film adjustments	底片微調
+cameraRaw	Reset sliders	重設滑桿
+cameraRaw	Tone strength	明暗強度
+cameraRaw	Color strength	色彩強度
+cameraRaw	Fade	褪色
+cameraRaw	Warmth	冷暖
+cameraRaw	Highlight softness	亮部柔化
+	Copy Layer Mask	複製圖層遮色片
+	The target layer already has a mask.	目標圖層已有遮色片。
+	The target layer is locked.	目標圖層已鎖定。
+cameraRaw	Film & Lens Glow	底片與鏡頭光暈
+cameraRaw	Film halation	底片紅暈
+cameraRaw	Lens bloom	鏡頭柔光
+cameraRaw	Horizontal streak	水平光帶
+cameraRaw	Glow radius (px)	光暈半徑 (像素)
+cameraRaw	Highlight threshold	亮部臨界值
+cameraRaw	Add to Film Favorites	收藏此底片
+cameraRaw	Remove from Film Favorites	取消收藏此底片
+cameraRaw	Show favorite films only	只顯示收藏的底片
+cameraRaw	Favorites	收藏
+	Film Halation	底片紅暈
+	Lens Bloom	鏡頭柔光
+	Lens Streak	水平光帶
+	Glow Radius	光暈半徑 (像素)
+	Glow Threshold	亮部臨界值
+	Copy Smart Filter	複製智慧型濾鏡
+	Copy Smart Filters	複製整組智慧型濾鏡
+	Choose another smart object.	請選擇另一個智慧型物件。

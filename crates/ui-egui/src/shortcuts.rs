@@ -448,8 +448,7 @@ pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
             return;
         }
         if pressed(Key::Escape) {
-            app.ui.polygon.clear();
-            app.ui.polygon_mode.clear();
+            crate::canvas::cancel_polygon(app);
             app.ui.crop_rect = None;
             app.crop.drag = None;
             return;

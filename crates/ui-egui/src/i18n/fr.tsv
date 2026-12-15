@@ -833,6 +833,7 @@
 	Clear Samples	Effacer les échantillons
 	Click sets foreground · right-click sets background	Clic : couleur de premier plan · clic droit : couleur d'arrière-plan
 	Click the first point or press {key} to close · Esc cancels	Cliquez sur le premier point ou appuyez sur {key} pour fermer · Échap annule
+	Tap {key} to close · Esc cancels	Appuyez brièvement sur {key} pour fermer · Échap annule
 	Click to add a point · drag off or {key}-click or Delete to remove	Cliquez pour ajouter un point · faites-le glisser hors du cadre, {key}-clic ou Suppr pour le retirer
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Cliquez pour appliquer, {key}-clic pour effacer les substitutions, double-clic pour les options de style
 	Click to edit the gradient	Cliquez pour modifier le dégradé
@@ -1695,6 +1696,7 @@
 	Allow scripts to connect	Autoriser la connexion des scripts
 	Always	Toujours
 	Always create smart objects when placing	Toujours créer des objets intelligents lors du placement
+	Enter Free Transform after placing	Activer la transformation libre après le placement
 	Animated zoom	Zoom animé
 	Apply auto tone	Appliquer la tonalité automatique
 	Ask	Demander
@@ -2941,3 +2943,66 @@ cameraRaw	Blending	Fusion
 	Drag the center to move, the edge to resize, or just outside to rotate.	Faites glisser le centre pour déplacer, le bord pour redimensionner ou juste à l’extérieur pour faire pivoter.
 	Drag in the direction of the gradient.	Faites glisser dans le sens du dégradé.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Faites glisser une extrémité pour ajuster le dégradé ou son milieu pour le déplacer.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Choisir un dossier pour les PNG des calques
+	Layer PNG folder export is unavailable on this platform	Cette plateforme ne permet pas d’exporter plusieurs calques PNG dans un dossier
+	The document selected for PNG export is no longer active	Le document sélectionné pour l’exportation PNG n’est plus actif
+	Exported {exported} layers as PNG	{exported} calques exportés au format PNG
+	Exported {exported} of {requested} layers as PNG	{exported} calques sur {requested} exportés au format PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Optique
+cameraRaw	Distortion	Distorsion
+cameraRaw	Chromatic Aberration	Aberration chromatique
+cameraRaw	Lens Blur	Flou de l’objectif
+cameraRaw	Blur Amount	Quantité de flou
+cameraRaw	Bokeh Shape	Forme du bokeh
+cameraRaw	Circle	Cercle
+cameraRaw	Hexagon	Hexagone
+cameraRaw	Octagon	Octogone
+cameraRaw	Bokeh Boost	Renforcement du bokeh
+cameraRaw	Focus Range	Plage de mise au point
+cameraRaw	Pick Focus Point	Choisir le point de mise au point
+cameraRaw	Click the image to set focus.	Cliquez sur l’image pour définir la mise au point.
+cameraRaw	Focus X	Mise au point X
+cameraRaw	Focus Y	Mise au point Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	La mise à l’échelle radiale des canaux crée des franges colorées. Les valeurs positives agrandissent le rouge et réduisent le bleu. Les valeurs négatives inversent l’effet.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Les valeurs positives agrandissent le centre et les valeurs négatives le contractent. Les bords de l’image restent fixes.
+cameraRaw	Film Simulation	Simulation de film
+cameraRaw	Fotufilm color and tone profiles	Profils colorimétriques et tonals de Fotufilm
+cameraRaw	Color Negative	Négatif couleur
+cameraRaw	Color Reversal	Diapositive couleur
+cameraRaw	Black and White	Noir et blanc
+cameraRaw	Motion Picture	Pellicule cinéma
+cameraRaw	Instant Film	Film instantané
+cameraRaw	Infrared Film	Film infrarouge
+cameraRaw	No matching film stocks	Aucune pellicule correspondante
+cameraRaw	Film adjustments	Réglages du film
+cameraRaw	Reset sliders	Réinitialiser
+cameraRaw	Tone strength	Intensité tonale
+cameraRaw	Color strength	Intensité des couleurs
+cameraRaw	Fade	Estompage
+cameraRaw	Warmth	Chaleur
+cameraRaw	Highlight softness	Douceur des hautes lumières
+	Copy Layer Mask	Copier le masque de fusion
+	The target layer already has a mask.	Le calque cible possède déjà un masque.
+	The target layer is locked.	Le calque cible est verrouillé.
+cameraRaw	Film & Lens Glow	Halos de film et d’objectif
+cameraRaw	Film halation	Halo rouge du film
+cameraRaw	Lens bloom	Diffusion lumineuse
+cameraRaw	Horizontal streak	Traînée horizontale
+cameraRaw	Glow radius (px)	Rayon du halo (px)
+cameraRaw	Highlight threshold	Seuil des hautes lumières
+cameraRaw	Add to Film Favorites	Ajouter aux films favoris
+cameraRaw	Remove from Film Favorites	Retirer des films favoris
+cameraRaw	Show favorite films only	Afficher les films favoris uniquement
+cameraRaw	Favorites	Favoris
+	Film Halation	Halo rouge du film
+	Lens Bloom	Diffusion lumineuse
+	Lens Streak	Traînée horizontale
+	Glow Radius	Rayon du halo (px)
+	Glow Threshold	Seuil des hautes lumières
+	Copy Smart Filter	Copier le filtre dynamique
+	Copy Smart Filters	Copier les filtres dynamiques
+	Choose another smart object.	Choisissez un autre objet dynamique.

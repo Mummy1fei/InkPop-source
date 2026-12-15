@@ -138,7 +138,7 @@ pub fn filter_rows(app: &mut PhotocraftApp, ui: &mut egui::Ui, l: &Layer, depth:
     let t = Tokens::get(ui.ctx());
     let rows = std::iter::once(None).chain((0..sm.smart_filters.len()).rev().map(Some));
     for index in rows {
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click_and_drag());
         if resp.hovered() {
             ui.painter().rect_filled(rect, 0.0, t.hover.gamma_multiply(0.35));
         }
@@ -153,6 +153,12 @@ pub fn filter_rows(app: &mut PhotocraftApp, ui: &mut egui::Ui, l: &Layer, depth:
         let base = (rect.left() + 36.0 + depth as f32 * 14.0).min((rect.right() - 100.0).max(rect.left() + 30.0));
         let eye_x = base + if index.is_some() { 18.0 } else { 0.0 };
         let eye = Rect::from_center_size(pos2(eye_x + 10.0, rect.center().y), vec2(20.0, 20.0));
+        // Test the original press, since a fast gesture can already be over a different layer.
+        if resp.drag_started_by(egui::PointerButton::Primary)
+            && ui.input(|i| i.modifiers.alt && i.pointer.press_origin().is_some_and(|p| rect.contains(p) && !eye.contains(p)))
+        {
+            crate::panels::start_filter(app, ui.ctx(), l.id, index);
+        }
         let eye_resp = ui.interact(eye, ui.id().with(("sf-eye", l.id.0, index)), Sense::click());
         icons::paint(ui, eye, if shown { "eye" } else { "eye-off" }, 14.0, if on { t.icon } else { t.text_faint });
         eye_resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, shown, format!("{} {}", tl!("Visibility"), name)));

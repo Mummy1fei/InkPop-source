@@ -74,7 +74,8 @@ pub fn show(app: &mut PhotocraftApp, ctx: &Context) {
     let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(200.0, 24.0 * menu.layers.len() as f32 + 12.0), |r| r.size());
     let pos = egui::pos2(menu.pos[0].min(screen.right() - size.x).max(screen.left()), menu.pos[1].min(screen.bottom() - size.y).max(screen.top()));
     let mut chosen = None;
-    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+        egui::Popup::animate_menu_area(ui);
         egui::Frame::menu(ui.style()).show(ui, |ui| {
             // As wide as the longest name (long names are cut short), like a menu.
             let font = egui::TextStyle::Button.resolve(ui.style());
@@ -85,12 +86,14 @@ pub fn show(app: &mut PhotocraftApp, ctx: &Context) {
             // A long list scrolls instead of running off the screen.
             egui::ScrollArea::vertical().max_height((screen.height() - 24.0).max(48.0)).show_palette(ui, |ui| {
                 ui.set_width(w);
-                for (layer, name) in &menu.layers {
-                    let b = egui::Button::selectable(Some(*layer) == active, name.as_str()).truncate().min_size(egui::vec2(w, 22.0));
-                    if ui.add(b).clicked() {
-                        chosen = Some(*layer);
+                egui::menu_motion_scope(ui, id, |ui| {
+                    for (layer, name) in &menu.layers {
+                        let b = egui::Button::selectable(Some(*layer) == active, name.as_str()).truncate().min_size(egui::vec2(w, 22.0));
+                        if ui.add(b).clicked() {
+                            chosen = Some(*layer);
+                        }
                     }
-                }
+                });
             });
         });
     });

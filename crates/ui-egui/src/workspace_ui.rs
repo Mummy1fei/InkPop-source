@@ -188,6 +188,7 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Val
                 }
             }
             app.ui.view.show = serde_json::from_value(show.clone()).map_err(|e| e.to_string()).ok()?;
+            crate::prefs_ui::remember_view_settings(app);
             Ok(show)
         }
         _ => return None,

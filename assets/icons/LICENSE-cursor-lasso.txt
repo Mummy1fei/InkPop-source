@@ -1,5 +1,6 @@
-The cursor-lasso.svg and cursor-polygon-lasso.svg assets were drawn for PhotoCraft
-in 2026. Copyright PhotoCraft contributors.
+The cursor-lasso.svg, cursor-polygon-lasso.svg, cursor-rect-marquee.svg, and
+cursor-ellipse-marquee.svg assets were drawn for PhotoCraft in 2026.
+Copyright PhotoCraft contributors.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 these assets and associated documentation files (the "Assets"), to deal in the

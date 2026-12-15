@@ -116,7 +116,7 @@ fn in_poly(u: f32, v: f32, pts: &[(f32, f32)]) -> bool {
 }
 
 /// Radius of a regular `n`-gon (circumradius 1) in direction `theta`.
-fn polygon_radius(theta: f32, n: u32, rot: f32) -> f32 {
+pub(crate) fn polygon_radius(theta: f32, n: u32, rot: f32) -> f32 {
     let seg = TAU / n as f32;
     let a = (theta - rot).rem_euclid(seg) - seg / 2.0;
     (PI / n as f32).cos() / a.cos()

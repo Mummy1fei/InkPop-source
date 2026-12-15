@@ -684,10 +684,59 @@ pub fn draw_overlay(app: &mut PhotocraftApp, painter: &egui::Painter, xf: &ViewX
     }
 }
 
-/// Font families (bundled + system), cached for the process.
-pub fn families() -> &'static [String] {
-    static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    FAMILIES.get_or_init(|| photocraft_text::shared().lock().map(|mut e| e.fonts.families()).unwrap_or_default())
+struct FamilyMenuEntry {
+    canonical: String,
+    label: String,
+    search_names: Vec<String>,
+}
+
+type FamilyMenu = std::sync::Arc<[FamilyMenuEntry]>;
+
+fn selected_family<'a>(menu: &'a [FamilyMenuEntry], current: &str) -> Option<&'a FamilyMenuEntry> {
+    let current = if current.is_empty() { photocraft_text::fonts::DEFAULT_FAMILY } else { current };
+    if let Some(family) = menu.iter().find(|entry| entry.canonical.eq_ignore_ascii_case(current)) {
+        return Some(family);
+    }
+    // A PSD's PostScript-name heuristic can insert spaces in an existing family name
+    // (e.g. "Microsoft Ya Hei"). Use the known label only when the match is unambiguous.
+    let compact = |name: &str| name.replace(' ', "").to_lowercase();
+    let current = compact(current);
+    let mut matches = menu.iter().filter(|entry| compact(&entry.canonical) == current);
+    let family = matches.next()?;
+    matches.next().is_none().then_some(family)
+}
+
+fn family_menu(locale: &'static str) -> FamilyMenu {
+    use std::collections::{HashMap, hash_map::Entry};
+    use std::sync::{Arc, Mutex, OnceLock};
+    static FAMILIES: OnceLock<Vec<photocraft_text::fonts::FontFamilyNames>> = OnceLock::new();
+    static MENUS: OnceLock<Mutex<HashMap<&'static str, FamilyMenu>>> = OnceLock::new();
+    let mut menus = MENUS.get_or_init(Mutex::default).lock().unwrap_or_else(|err| err.into_inner());
+    match menus.entry(locale) {
+        Entry::Occupied(entry) => Arc::clone(entry.get()),
+        Entry::Vacant(entry) => {
+            let families = FAMILIES.get_or_init(|| photocraft_text::shared().lock().unwrap_or_else(|err| err.into_inner()).fonts.family_names());
+            let mut rows: Vec<_> = families
+                .iter()
+                .map(|family| FamilyMenuEntry {
+                    canonical: family.canonical.clone(),
+                    label: family.display_name(locale).to_string(),
+                    search_names: std::iter::once(family.canonical.as_str()).chain(family.aliases()).map(str::to_lowercase).collect(),
+                })
+                .collect();
+            let mut labels = HashMap::new();
+            for family in &rows {
+                *labels.entry(family.label.to_lowercase()).or_insert(0) += 1;
+            }
+            for family in &mut rows {
+                if family.label != family.canonical && labels.get(&family.label.to_lowercase()).is_some_and(|count| *count > 1) {
+                    family.label = format!("{} ({})", family.label, family.canonical);
+                }
+            }
+            rows.sort_by_cached_key(|family| family.label.to_lowercase());
+            Arc::clone(entry.insert(Arc::from(rows)))
+        }
+    }
 }
 
 fn weight_name(w: f32) -> &'static str {
@@ -725,27 +774,46 @@ pub fn styles(family: &str) -> Vec<String> {
     if v.is_empty() { vec![tl!("Regular").into()] } else { v }
 }
 
-/// Searchable font-family combo box.
-fn font_picker(ui: &mut egui::Ui, current: &mut String, width: f32) -> bool {
+/// Searchable family picker shared by Type, Character, Styles and Glyphs.
+pub(crate) fn family_picker(ui: &mut egui::Ui, id: &str, current: &mut String, width: f32, height: f32) -> bool {
     let mut changed = false;
-    let search_id = ui.id().with("font-search");
-    egui::ComboBox::from_id_salt("type-font").selected_text(current.as_str()).width(width).height(460.0).icon(crate::widgets::chevron_icon).show_ui(ui, |ui| {
-        let mut q: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
-        let r = ui.add(egui::TextEdit::singleline(&mut q).hint_text(tl!("Search fonts")).desired_width(200.0));
-        if !r.has_focus() && q.is_empty() {
-            r.request_focus();
-        }
-        ui.data_mut(|d| d.insert_temp(search_id, q.clone()));
-        let ql = q.to_lowercase();
-        for f in families().iter().filter(|f| ql.is_empty() || f.to_lowercase().contains(&ql)) {
-            if ui.selectable_label(f == current, f).clicked() {
-                *current = f.clone();
-                changed = true;
-                ui.data_mut(|d| d.remove::<String>(search_id));
+    let search_id = ui.id().with((id, "font-search"));
+    let menu = family_menu(crate::i18n::current().code());
+    let selected = selected_family(&menu, current);
+    let shown = selected.map_or(current.as_str(), |entry| entry.label.as_str());
+    let popup = egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(width)
+        .height(height)
+        .icon(crate::widgets::chevron_icon)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
+            let search = egui::TextEdit::singleline(&mut query).hint_text(tl!("Search fonts")).desired_width(ui.available_width());
+            let response = ui.add(search);
+            if !response.has_focus() && query.is_empty() {
+                response.request_focus();
             }
-        }
-    });
+            let needle = query.trim().to_lowercase();
+            ui.data_mut(|d| d.insert_temp(search_id, query));
+            for family in menu.iter().filter(|family| needle.is_empty() || family.search_names.iter().any(|name| name.contains(&needle))) {
+                if ui.selectable_label(selected.is_some_and(|entry| entry.canonical == family.canonical), &family.label).clicked() {
+                    *current = family.canonical.clone();
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+    if changed || popup.inner.is_none() {
+        ui.data_mut(|d| d.remove::<String>(search_id));
+    }
     changed
+}
+
+const FONT_SIZE_PRESETS_PT: &[f32] = &[6.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 30.0, 36.0, 48.0, 60.0, 72.0, 96.0, 120.0, 144.0];
+
+fn font_size_field(ui: &mut egui::Ui, size: &mut f32, width: f32) -> bool {
+    crate::widgets::value_field_with_presets(ui, size, 0.1..=1296.0, "pt", width, tl!("Font size"), FONT_SIZE_PRESETS_PT).changed()
 }
 
 /// The type layer the options bar edits: the one being edited, else the active layer if it is type.
@@ -804,14 +872,15 @@ pub fn foreground_changed(app: &mut PhotocraftApp) {
 /// Photoshop's Type options bar.
 pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let t = crate::theme::Tokens::get(ui.ctx());
-    // Show the target layer's (first-run) style, else the tool defaults.
+    // Show the same target style as the Character panel, else the tool defaults.
     let shown = target(app).and_then(|(id, _)| {
         let st = app.session.active()?;
         let tl = text_layer(&st.doc, LayerId(id))?;
-        let run = tl.char_runs().into_iter().next().map(|r| r.style);
-        // The size at the selection (else the first run), as the layer shows it (#124).
-        let size = styles_at(app).map_or(tl.size_pt, |(c, _)| c.size_pt) * shown_scale(app);
-        Some((tl.font_family.clone(), run.as_ref().map(|s| s.font_style.clone()).unwrap_or_default(), size, tl.color))
+        let (family, style, size) = styles_at(app).map_or_else(
+            || (tl.font_family.clone(), String::new(), tl.size_pt),
+            |(character, _)| (character.font_family, character.font_style, character.size_pt),
+        );
+        Some((family, style, size * shown_scale(app), tl.color))
     });
     let o = app.ui.tool_options.clone();
     let (mut fam, mut style, mut size) = match &shown {
@@ -827,7 +896,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             app.ui.status_error = true;
         }
     }
-    if font_picker(ui, &mut fam, 170.0) {
+    if family_picker(ui, "type-font", &mut fam, 170.0, 460.0) {
         app.ui.tool_options.type_font = fam.clone();
         let st = styles(&fam);
         style = if st.contains(&style) { style } else { st.first().cloned().unwrap_or_else(|| "Regular".into()) };
@@ -842,7 +911,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 22.0), egui::Sense::hover());
     crate::icons::paint(ui, r, "type", 13.0, t.icon);
-    if crate::widgets::value_field(ui, &mut size, 1.0..=1296.0, "pt", 66.0).changed() {
+    if font_size_field(ui, &mut size, 76.0) {
         app.ui.tool_options.type_size = size;
         let k = shown_scale(app);
         apply(app, ui.ctx(), json!({"size": size / k}));
@@ -1024,16 +1093,20 @@ fn icon_label(ui: &mut egui::Ui, icon: &str, tip: &str) {
     resp.on_hover_text(tip);
 }
 
+fn number_label(ui: &mut egui::Ui, label: &str, tip: &str) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, crate::theme::semibold(10.0), t.text_dim);
+    resp.on_hover_text(tip);
+}
+
 /// Labelled numeric field (Photoshop's icon + value pairs). Returns the new value when edited.
 fn num_field(ui: &mut egui::Ui, label: &str, tip: &str, v: f32, range: std::ops::RangeInclusive<f32>, unit: &str, width: f32) -> Option<f32> {
-    let t = crate::theme::Tokens::get(ui.ctx());
     let mut v = v;
     let mut out = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, crate::theme::semibold(10.0), t.text_dim);
-        resp.on_hover_text(tip);
+        number_label(ui, label, tip);
         if crate::widgets::value_field(ui, &mut v, range, unit, width).changed() {
             out = Some(v);
         }
@@ -1128,7 +1201,7 @@ fn type_sections(app: &mut PhotocraftApp, ui: &mut egui::Ui, character: bool, pa
         let w = field_width(full, 2, LABEL_W);
         let mut fam = c.font_family.clone();
         row(ui, &mut |ui| {
-            if font_picker(ui, &mut fam, full) {
+            if family_picker(ui, "props-type-font", &mut fam, full, 460.0) {
                 app.ui.tool_options.type_font = fam.clone();
                 let st = styles(&fam);
                 let style = if st.contains(&c.font_style) { c.font_style.clone() } else { st.first().cloned().unwrap_or_else(|| tl!("Regular").into()) };
@@ -1145,10 +1218,15 @@ fn type_sections(app: &mut PhotocraftApp, ui: &mut egui::Ui, character: bool, pa
         });
         row(ui, &mut |ui| {
             let k = shown_scale(app);
-            if let Some(v) = num_field(ui, "tT", "Font size", c.size_pt * k, 0.1..=1296.0, "pt", w) {
-                app.ui.tool_options.type_size = v;
-                apply(app, ui.ctx(), json!({"size": v / k}));
-            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                number_label(ui, "tT", tl!("Font size"));
+                let mut size = c.size_pt * k;
+                if font_size_field(ui, &mut size, w) {
+                    app.ui.tool_options.type_size = size;
+                    apply(app, ui.ctx(), json!({"size": size / k}));
+                }
+            });
             let lead = c.leading_pt.unwrap_or(c.size_pt * para.auto_leading.max(0.01)) * k;
             if let Some(v) = num_field(ui, "A↕", "Leading (set to the font size × auto-leading when Auto)", lead, 0.1..=5000.0, "pt", w) {
                 apply(app, ui.ctx(), json!({"leading": v / k}));

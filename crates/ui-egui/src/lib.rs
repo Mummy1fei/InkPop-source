@@ -217,6 +217,8 @@ pub type PickOpenFn = Box<dyn FnMut() -> Option<(String, Result<Vec<u8>, String>
 /// File › Open's multi-file picker: the selected paths, `None` when cancelled.
 pub type PickOpenPathsFn = Box<dyn FnMut() -> Option<Vec<String>>>;
 pub type PickSaveFn = Box<dyn FnMut(&str) -> Option<String>>;
+/// Choose an existing folder for selected layers' PNG files.
+pub type PickLayerPngFolderFn = Box<dyn FnMut() -> Option<String>>;
 pub type WriteFn = Box<dyn FnMut(&str, &[u8]) -> Result<(), String>>;
 /// Read bytes through the desktop control session's authorized read root.
 pub type AutomationReadFn = Box<dyn FnMut(&str) -> Result<(String, Vec<u8>), String>>;
@@ -285,9 +287,15 @@ pub type CursorModifiersFn = Box<dyn Fn() -> egui::Modifiers>;
 /// Physical desktop coordinates captured with the native contact event. `true` reads the
 /// contact's down sample; `false` reads its latest sample, independently of the mouse cursor.
 pub type ContactScreenPosFn = Box<dyn FnMut(u64, bool) -> Option<egui::Pos2>>;
-/// Request a bounded display thumbnail without blocking the UI. Unavailable or
-/// unsupported previews return None; document opening remains a separate action.
-pub type RecentThumbnailFn = Box<dyn Fn(&str) -> std::sync::mpsc::Receiver<Option<egui::ColorImage>>>;
+/// An asynchronous Home preview distinguishes a missing path from a file without a thumbnail.
+pub enum RecentThumbnail {
+    Loading,
+    Missing,
+    Available(Option<egui::ColorImage>),
+}
+
+/// Request a bounded display thumbnail without blocking the UI. Opening remains separate.
+pub type RecentThumbnailFn = Box<dyn Fn(&str) -> std::sync::mpsc::Receiver<RecentThumbnail>>;
 
 /// Fixed local crash breadcrumbs. No paths, pixels, names or command parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,6 +384,8 @@ pub struct Services {
     pub pick_open_paths: Option<PickOpenPathsFn>,
     /// Show a "save file" dialog; returns a path/name to write.
     pub pick_save: Option<PickSaveFn>,
+    /// Show the destination-folder dialog for a batch of selected layers.
+    pub pick_layer_png_folder: Option<PickLayerPngFolderFn>,
     /// Workspace Save As dialog with its own title/filter and the root window as owner.
     /// Falls back to `pick_save` on platforms without a dedicated picker.
     pub pick_save_workspace: Option<PickSaveFn>,
@@ -467,6 +477,8 @@ pub struct PhotocraftApp {
     monitors: monitor_status::State,
     checker: Option<egui::TextureHandle>,
     drag: Option<canvas::Drag>,
+    /// Document that owns the unfinished polygonal lasso vertices.
+    polygon_document: Option<DocId>,
     /// Brush/Eraser stroke being drawn, rendered by the engine (see `canvas::LiveStroke`).
     live_stroke: Option<canvas::LiveStroke>,
     /// Footprint trail of a retouching drag (see `stroke_trail`).
@@ -533,7 +545,7 @@ pub struct PhotocraftApp {
     pub(crate) tab_strip: Option<canvas::TabStrip>,
     /// Document tab currently being dragged; releasing outside the strip opens a floating canvas.
     pub(crate) tab_drag: Option<usize>,
-    /// Files dropped on the canvas still to place, one Free Transform at a time.
+    /// Files dropped on the canvas still to place, one successful placement per frame.
     pub(crate) drop_places: std::collections::VecDeque<file_open::DroppedPlacement>,
     /// The document each of `ui.views` belongs to, as of the last [`Self::sync_views`].
     view_docs: Vec<DocId>,
@@ -669,6 +681,7 @@ impl PhotocraftApp {
             monitors: Default::default(),
             checker: None,
             drag: None,
+            polygon_document: None,
             live_stroke: None,
             trail: None,
             move_preview: None,
@@ -971,6 +984,9 @@ impl PhotocraftApp {
         self.perf.command_ms = gpu_canvas::now_ms() - t0;
         match &r {
             Ok(v) => {
+                if matches!(id, "prefs.set" | "prefs.reset") {
+                    prefs_ui::sync_view_settings(self);
+                }
                 if id == "tool.presets.select"
                     && let Some(name) = v.get("name").and_then(Value::as_str)
                 {
@@ -1031,6 +1047,7 @@ impl PhotocraftApp {
     /// when tabs move (`document.move`) or close.
     pub fn sync_views(&mut self) {
         crate::lasso_ui::cancel_stale(self);
+        crate::canvas::cancel_stale_polygon(self);
         let ids: Vec<DocId> = self.session.documents().iter().map(|d| d.doc.id).collect();
         // Where the document of view `i` is now. Views not tracked yet keep their index.
         let now = |i: usize| match self.view_docs.get(i) {

@@ -396,9 +396,9 @@ pub fn complete_with(
     let mut prev: Option<(usize, usize, Vec<f32>)> = None;
     let total_px: usize = levels.iter().map(|l| l.w * l.h).sum();
     let mut done_px = 0usize;
-    for li in (0..nlev).rev() {
+    for (li, level) in levels.into_iter().enumerate().rev() {
         ctl.check()?;
-        let Level { w: lw, h: lh, img: mut limg, hole: lhole } = levels[li].clone();
+        let Level { w: lw, h: lh, img: mut limg, hole: lhole } = level;
         // Initialise the hole: membrane at the coarsest level, upsampled result elsewhere.
         match &prev {
             None => limg = membrane_fill(lw, lh, ch, &limg, &lhole),
@@ -414,6 +414,7 @@ pub fn complete_with(
                 }
             }
         }
+        let pw_prev = prev.take().map_or(0, |p| p.0);
         let ri = r as i32;
         let hs = integral(lw, lh, &lhole);
         let mut valid = vec![false; lw * lh];
@@ -434,18 +435,18 @@ pub fn complete_with(
                 targets[i] = cnt > 0;
             }
         }
+        drop(hs);
         if valid_list.is_empty() {
             if li == 0 {
                 return Ok(None);
             }
             prev = Some((lw, lh, limg));
-            nnf.clear();
+            nnf = Vec::new();
             continue;
         }
         let mut solver = Solver { w: lw, h: lh, ch, r: ri, img: &mut limg, hole: &lhole, valid, valid_list, targets, ctl: *ctl };
         // NNF init: upsampled from the coarser level where possible, random otherwise.
         let mut rng = Rng::new(p.seed ^ (li as u64) << 20);
-        let pw_prev = prev.as_ref().map_or(0, |p| p.0);
         let old = std::mem::take(&mut nnf);
         let mut new_nnf = vec![(0i32, 0i32); lw * lh];
         for y in 0..lh {
@@ -470,6 +471,7 @@ pub fn complete_with(
             }
         }
         nnf = new_nnf;
+        drop(old);
         let refine_only = li + 1 < nlev && exts[li] > p.refine_extent;
         let em = if li + 1 == nlev {
             p.em_iters

@@ -59,7 +59,7 @@ pub(crate) fn menu(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         ui.close();
     }
 }
-fn bytes(rgb: [f32; 3]) -> Color32 {
+pub(super) fn bytes(rgb: [f32; 3]) -> Color32 {
     let [r, g, b] = rgb.map(|x| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
     Color32::from_rgb(r, g, b)
 }
@@ -85,7 +85,8 @@ fn row(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std::ops::RangeIn
     changed
 }
 fn hsb(ui: &mut egui::Ui, hsv: &mut [f32; 3]) -> bool {
-    let mut changed = row(ui, "Hue", &mut hsv[0], 0.0..=360.0, "°", &widgets::hue_stops());
+    let stops = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 360.0].map(|h| bytes(hsv_to_rgb(h, 1.0, 1.0)));
+    let mut changed = row(ui, "Hue", &mut hsv[0], 0.0..=360.0, "°", &stops);
     let sat = [bytes(hsv_to_rgb(hsv[0], 0.0, hsv[2].max(0.2))), bytes(hsv_to_rgb(hsv[0], 1.0, hsv[2].max(0.2)))];
     let mut s = hsv[1] * 100.0;
     changed |= row(ui, "Saturation", &mut s, 0.0..=100.0, "%", &sat);
@@ -214,15 +215,11 @@ fn show_in_space(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         Mode::Wheel => {
             let side = ui.available_width().clamp(120.0, 240.0);
             let offset = ((ui.available_width() - side) / 2.0).max(0.0);
-            let mut wheel = egui::ecolor::Hsva::new(hsv[0] / 360.0, hsv[1], hsv[2], 1.0);
             let mut edit = false;
             ui.horizontal(|ui| {
                 ui.add_space(offset);
-                edit = crate::color_wheel_ui::show(ui, &mut wheel);
+                edit = crate::color_wheel_ui::show(ui, &mut hsv);
             });
-            if edit {
-                hsv = [wheel.h * 360.0, wheel.s, wheel.v];
-            }
             edit
         }
         Mode::HueCube | Mode::BrightnessCube => {

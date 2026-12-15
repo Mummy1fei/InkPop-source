@@ -366,6 +366,14 @@ pub(crate) struct Layouter {
     optical: crate::optical::Cache,
 }
 
+/// Shared optical kerning data for a shaping run on this line.
+struct KernRun {
+    index: usize,
+    font: FontData,
+    coords: Vec<skrifa::instance::NormalizedCoord>,
+    size: f32,
+}
+
 /// A cluster of a line in visual order, for kerning.
 struct KernSlot {
     /// Index of the run in the paragraph layout.
@@ -374,9 +382,8 @@ struct KernSlot {
     start: usize,
     first: Option<u32>,
     last: Option<u32>,
-    font: FontData,
-    coords: Vec<i16>,
-    size: f32,
+    /// Index into the line's KernRun table.
+    face: usize,
     rtl: bool,
     blank: bool,
     /// Vertical type, upright glyph (its outline doesn't run along the column).
@@ -602,16 +609,22 @@ impl Layouter {
                 // extent; in vertical type that is along the column. Optical kerning measures
                 // horizontal outlines, so it applies to rotated (Latin) glyphs only there.
                 let mut slots: Vec<KernSlot> = Vec::new();
-                let mut line_runs: Vec<usize> = Vec::new();
+                let mut line_runs: Vec<KernRun> = Vec::new();
                 for item in line.items() {
                     let PositionedLayoutItem::GlyphRun(gr) = item else {
                         continue;
                     };
                     let run = gr.run();
-                    if line_runs.contains(&run.index()) {
+                    if line_runs.iter().any(|r| r.index == run.index()) {
                         continue;
                     }
-                    line_runs.push(run.index());
+                    let face = line_runs.len();
+                    line_runs.push(KernRun {
+                        index: run.index(),
+                        font: run.font().clone(),
+                        coords: run.normalized_coords().iter().map(|&v| skrifa::instance::NormalizedCoord::from_bits(v)).collect(),
+                        size: run.font_size(),
+                    });
                     for c in run.visual_clusters() {
                         let mut gl = c.glyphs();
                         let first = gl.next().map(|g| g.id);
@@ -621,9 +634,7 @@ impl Layouter {
                             start: c.text_range().start,
                             first,
                             last,
-                            font: run.font().clone(),
-                            coords: run.normalized_coords().to_vec(),
-                            size: run.font_size(),
+                            face,
                             rtl: c.is_rtl(),
                             blank: first.is_none() || c.is_space_or_nbsp() || c.text_range().end <= prefix.len(),
                             upright: vertical && c.first_style().brush.1 != VClass::Rotate as u8,
@@ -639,6 +650,7 @@ impl Layouter {
                     let st = &out.styles[style_at(map(a.start))];
                     let next = &out.styles[style_at(map(b.start))];
                     let mut units = if st.kern.is_finite() { st.kern } else { 0.0 };
+                    let (left, right) = (&line_runs[a.face], &line_runs[b.face]);
                     // Optical pairs: both characters optical (a mode change splits shaping
                     // runs, which ends automatic kerning, as with Metrics).
                     if st.kerning == Kerning::Optical
@@ -651,19 +663,18 @@ impl Layouter {
                         && !b.blank
                         && !a.upright
                         && !b.upright
-                        && a.font.data.id() == b.font.data.id()
-                        && a.font.index == b.font.index
-                        && a.coords == b.coords
-                        && (a.size - b.size).abs() < 1e-3
+                        && left.font.data.id() == right.font.data.id()
+                        && left.font.index == right.font.index
+                        && left.coords == right.coords
+                        && (left.size - right.size).abs() < 1e-3
                         && let (Some(l), Some(r)) = (a.last, b.first)
                     {
-                        let coords: Vec<skrifa::instance::NormalizedCoord> =
-                            a.coords.iter().map(|&c| skrifa::instance::NormalizedCoord::from_bits(c)).collect();
-                        if let Some(k) = self.optical.pair(a.font.data.id(), a.font.data.as_ref(), a.font.index, &coords, l, r) {
+                        let font = &left.font;
+                        if let Some(k) = self.optical.pair(font.data.id(), font.data.as_ref(), font.index, &left.coords, l, r) {
                             units += k + crate::optical::size_adjust(st.size_pt);
                         }
                     }
-                    kern_px[j] = units / 1000.0 * a.size;
+                    kern_px[j] = units / 1000.0 * left.size;
                 }
                 let line_kern: f32 = kern_px.iter().sum();
                 // Per run on the line: (run index, glyph → slot, glyphs emitted, first slot whose

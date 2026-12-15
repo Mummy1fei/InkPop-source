@@ -16,11 +16,12 @@ next to them.
 | `crates/ui-egui/src/i18n/pt-br.tsv` | Brazilian Portuguese UI translations | PhotoCraft contributors | Original translations of PhotoCraft's English labels | MIT OR Apache-2.0, [`LICENSE-translations.txt`](crates/ui-egui/src/i18n/LICENSE-translations.txt) |
 | `assets/fonts/Inter-Regular.ttf`, `Inter-Medium.ttf`, `Inter-SemiBold.ttf` | Inter 4.001 (UI font) | The Inter Project Authors (Rasmus Andersson) | <https://github.com/rsms/inter> | SIL OFL 1.1, [`assets/fonts/OFL-Inter.txt`](assets/fonts/OFL-Inter.txt) |
 | `assets/fonts/JetBrainsMono-Regular.ttf` | JetBrains Mono 2.305 (numeric font) | The JetBrains Mono Project Authors | <https://github.com/JetBrains/JetBrainsMono> | SIL OFL 1.1, [`assets/fonts/OFL-JetBrainsMono.txt`](assets/fonts/OFL-JetBrainsMono.txt) |
-| `assets/icons/*.svg` except `slice-knife.svg`, `eraser-background.svg`, `eraser-magic.svg`, `lasso-magnetic.svg`, `direct-select.svg`, `cursor-lasso.svg`, `cursor-polygon-lasso.svg` and `quick-selection.svg` (109 files) | Lucide icons | Lucide Icons and Contributors | <https://github.com/lucide-icons/lucide> (`icons/<name>.svg`; `align-*` are now named `text-align-*` upstream) | ISC, [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
-| `assets/icons/cursor-lasso.svg`, `assets/icons/cursor-polygon-lasso.svg` | Small lasso pointers with explicit arrow hotspots | PhotoCraft contributors | Original work, drawn for PhotoCraft | MIT, [`assets/icons/LICENSE-cursor-lasso.txt`](assets/icons/LICENSE-cursor-lasso.txt) |
+| `assets/icons/*.svg` except `bookmark.svg`, `slice-knife.svg`, `eraser-background.svg`, `eraser-magic.svg`, `lasso-magnetic.svg`, `direct-select.svg`, `cursor-lasso.svg`, `cursor-polygon-lasso.svg`, `cursor-rect-marquee.svg`, `cursor-ellipse-marquee.svg` and `quick-selection.svg` (109 files) | Lucide icons | Lucide Icons and Contributors | <https://github.com/lucide-icons/lucide> (`icons/<name>.svg`; `align-*` are now named `text-align-*` upstream) | ISC, [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
+| `assets/icons/cursor-lasso.svg`, `assets/icons/cursor-polygon-lasso.svg`, `assets/icons/cursor-rect-marquee.svg`, `assets/icons/cursor-ellipse-marquee.svg` | Lasso and marquee pointers with arrow hotspots | PhotoCraft contributors | Original work, drawn for PhotoCraft | MIT, [`assets/icons/LICENSE-cursor-lasso.txt`](assets/icons/LICENSE-cursor-lasso.txt) |
 | `assets/icons/{check,chevron-down,chevron-right,chevron-up,chevrons-left,chevrons-right,circle,clock,compass,info,link,lock,minus,moon,move,navigation,plus,search,square,trash,triangle,type,x,zoom-in}.svg` | Lucide icons derived from Feather (subset of the row above) | Cole Bemis (Feather), Lucide Contributors | <https://github.com/feathericons/feather> via Lucide | MIT (Feather) and ISC (Lucide), [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
 | `assets/icons/slice-knife.svg` | Slice tool glyph | PhotoCraft contributors | Original work | MIT OR Apache-2.0 |
 | `assets/icons/star.svg`, `assets/icons/star-filled.svg` | Outlined and filled brush favorite indicators | InkPop contributors | Original work | MIT OR Apache-2.0 |
+| `assets/icons/bookmark.svg` | Camera Raw preset card with bookmark | InkPop contributors | Original work | MIT OR Apache-2.0 |
 | `assets/icons/eraser-background.svg`, `assets/icons/eraser-magic.svg` | Background Eraser and Magic Eraser tool glyphs: Lucide `eraser` plus added marks | Lucide Icons and Contributors; marks by PhotoCraft contributors | Derived from <https://github.com/lucide-icons/lucide> `icons/eraser.svg` | ISC, [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
 | `assets/icons/direct-select.svg` | Direct Selection tool glyph: Lucide `mouse-pointer-2` plus an anchor square | Lucide Icons and Contributors; square by PhotoCraft contributors | Derived from <https://github.com/lucide-icons/lucide> `icons/mouse-pointer-2.svg` | ISC, [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
 | `assets/icons/quick-selection.svg` | Quick Selection tool glyph: Lucide `brush` with a dashed selection footprint | Lucide Icons and Contributors; composition by PhotoCraft contributors | Derived from existing Lucide `icons/brush.svg`; no Photoshop asset used | ISC, [`assets/icons/LICENSE-lucide.txt`](assets/icons/LICENSE-lucide.txt) |
@@ -122,6 +123,7 @@ Files copied into `corpus/` by hand (tiff, exr, raw) must be MIT, BSD or CC0.
 | Path | Title | Author | Source | License |
 |---|---|---|---|---|
 | `vendor/egui-winit/` | egui-winit 0.36.2 (InkPop cursor application cache patch) | Emil Ernerfeldt and contributors | [upstream](https://github.com/emilk/egui/tree/49682f8baa058bf49e011035cfbd6e825f88a5ef/crates/egui-winit), [crate](https://crates.io/crates/egui-winit/0.36.2) | MIT OR Apache-2.0; both license files alongside source |
+| `windows-registry` 0.6.1 (Windows text engine) | Safe Windows Registry access | Microsoft Corporation | [crate](https://crates.io/crates/windows-registry/0.6.1) | MIT OR Apache-2.0; [upstream MIT text included](packaging/windows/LICENSE-windows-registry-MIT.txt) |
 
 ## Local segmentation models and inference runtime (v93)
 
@@ -134,3 +136,10 @@ Files copied into `corpus/` by hand (tiff, exr, raw) must be MIT, BSD or CC0.
 | Rust dependencies ort / ort-sys 2.0.0-rc.10 | Safe Rust ONNX adapter and native API bindings | https://github.com/pykeio/ort | MIT OR Apache-2.0, exact licenses retained in assets/segmentation/licenses and copied with the package. Native dependency behind ml onnx feature; excluded from wasm target dependencies. |
 
 The local QA photographs and all user images remain outside this runtime asset set. Model preprocessing/export contracts, package provenance and validation limitations are recorded separately; these licenses do not establish Photoshop pixel parity.
+
+## Fotufilm color profiles
+
+| Path | Title | Author | Source | License |
+|---|---|---|---|---|
+| `crates/algo/assets/fotufilm/*.rgb16le` | 47 Fotufilm stock color lookup tables | Fotufilm, copyright MUAStudio Inc. | [Fotufilm](https://fotufilm.com/) and [fotufilm-engine](https://github.com/DhaliwalX/fotufilm-engine). Sampled each stock's color and tone with the official CPU renderer into a 33³ sRGB RGB table quantized to 16 bits. Details and provenance are in [the Fotufilm notice](crates/algo/assets/fotufilm/NOTICE.txt). | [CC BY-SA 4.0](crates/algo/assets/fotufilm/CC-BY-SA-4.0.txt) applies to all 47 adapted tables embedded in InkPop's executables. |
+| `assets/icons/film.svg` | Film strip toolbar icon | InkPop project | Original icon drawn for the Camera Raw toolbar. | Same licence as the GUI code. |

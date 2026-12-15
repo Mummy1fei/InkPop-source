@@ -350,6 +350,7 @@ pub struct ScrollArea {
     max_size: Vec2,
     min_scrolled_size: Vec2,
     scroll_bar_visibility: ScrollBarVisibility,
+    animate_scroll_bar_visibility: bool,
     reserve_scroll_bar_space: bool,
     scroll_bar_rect: Option<Rect>,
     id_salt: Option<IdSalt>,
@@ -406,6 +407,7 @@ impl ScrollArea {
             max_size: Vec2::INFINITY,
             min_scrolled_size: Vec2::splat(64.0),
             scroll_bar_visibility: Default::default(),
+            animate_scroll_bar_visibility: true,
             // Desktop forms keep their content geometry when a scrollbar appears.
             // Preserve the browser's upstream touch/overlay layout by default.
             reserve_scroll_bar_space: !cfg!(target_arch = "wasm32"),
@@ -475,6 +477,17 @@ impl ScrollArea {
     #[inline]
     pub fn scroll_bar_visibility(mut self, scroll_bar_visibility: ScrollBarVisibility) -> Self {
         self.scroll_bar_visibility = scroll_bar_visibility;
+        self
+    }
+
+    /// Show and hide scrollbars without animating their visibility.
+    ///
+    /// This does not affect hover styling or smooth scrolling. For
+    /// [reserved gutters](Self::reserve_scroll_bar_space), visibility follows the
+    /// measured content in the same frame without changing the content width.
+    #[inline]
+    pub fn animate_scroll_bar_visibility(mut self, animate: bool) -> Self {
+        self.animate_scroll_bar_visibility = animate;
         self
     }
 
@@ -706,6 +719,7 @@ struct Prepared {
     current_bar_use: Vec2,
 
     scroll_bar_visibility: ScrollBarVisibility,
+    animate_scroll_bar_visibility: bool,
     scroll_bar_rect: Option<Rect>,
 
     /// Where on the screen the content is (excludes scroll bars; includes `content_margin`).
@@ -739,6 +753,7 @@ impl ScrollArea {
             max_size,
             min_scrolled_size,
             scroll_bar_visibility,
+            animate_scroll_bar_visibility,
             reserve_scroll_bar_space,
             scroll_bar_rect,
             id_salt,
@@ -773,10 +788,14 @@ impl ScrollArea {
             ScrollBarVisibility::AlwaysVisible => direction_enabled,
         };
 
-        let show_bars_factor = Vec2::new(
-            ctx.animate_bool_responsive(id.with("h"), show_bars[0]),
-            ctx.animate_bool_responsive(id.with("v"), show_bars[1]),
-        );
+        let show_bars_factor = if animate_scroll_bar_visibility {
+            Vec2::new(
+                ctx.animate_bool_responsive(id.with("h"), show_bars[0]),
+                ctx.animate_bool_responsive(id.with("v"), show_bars[1]),
+            )
+        } else {
+            show_bars.to_vec2()
+        };
 
         let scroll_style = ui.spacing().scroll;
         let current_bar_use = if reserve_scroll_bar_space
@@ -972,6 +991,7 @@ impl ScrollArea {
             show_bars_factor,
             current_bar_use,
             scroll_bar_visibility,
+            animate_scroll_bar_visibility,
             scroll_bar_rect,
             inner_rect,
             content_ui,
@@ -1100,6 +1120,7 @@ impl Prepared {
             mut show_bars_factor,
             current_bar_use,
             scroll_bar_visibility,
+            animate_scroll_bar_visibility,
             scroll_bar_rect,
             content_ui,
             viewport: _,
@@ -1292,11 +1313,15 @@ impl Prepared {
         };
 
         // Avoid frame delay; start showing scroll bar right away:
-        if show_scroll_this_frame[0] && show_bars_factor.x <= 0.0 {
-            show_bars_factor.x = ui.ctx().animate_bool_responsive(id.with("h"), true);
-        }
-        if show_scroll_this_frame[1] && show_bars_factor.y <= 0.0 {
-            show_bars_factor.y = ui.ctx().animate_bool_responsive(id.with("v"), true);
+        if animate_scroll_bar_visibility {
+            if show_scroll_this_frame[0] && show_bars_factor.x <= 0.0 {
+                show_bars_factor.x = ui.ctx().animate_bool_responsive(id.with("h"), true);
+            }
+            if show_scroll_this_frame[1] && show_bars_factor.y <= 0.0 {
+                show_bars_factor.y = ui.ctx().animate_bool_responsive(id.with("v"), true);
+            }
+        } else {
+            show_bars_factor = show_scroll_this_frame.to_vec2();
         }
 
         let scroll_style = ui.spacing().scroll;
@@ -1319,6 +1344,7 @@ impl Prepared {
             let show_factor = show_bars_factor[d];
             if show_factor == 0.0 {
                 state.scroll_bar_interaction[d] = false;
+                state.scroll_start_offset_from_top_left[d] = None;
                 continue;
             }
 

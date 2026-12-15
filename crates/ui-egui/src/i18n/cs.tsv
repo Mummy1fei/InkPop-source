@@ -858,6 +858,7 @@
 	Clear Samples	Vymazat vzorky
 	Click sets foreground · right-click sets background	Kliknutí nastaví popředí · pravé kliknutí nastaví pozadí
 	Click the first point or press {key} to close · Esc cancels	Kliknutím na první bod nebo klávesou {key} uzavřete · Esc zruší
+	Tap {key} to close · Esc cancels	Krátkým stiskem {key} uzavřete · Esc zruší
 	Click to add a point · drag off or {key}-click or Delete to remove	Kliknutím přidáte bod · odstraníte tažením ven, {key}+kliknutím nebo klávesou Delete
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Kliknutím použijete, {key}+kliknutím zrušíte přepsání, dvojklikem otevřete možnosti stylu
 	Click to edit the gradient	Kliknutím upravíte přechod
@@ -1731,6 +1732,7 @@
 	Allow scripts to connect	Povolit připojení skriptů
 	Always	Vždy
 	Always create smart objects when placing	Při umísťování vždy vytvořit chytré objekty
+	Enter Free Transform after placing	Po umístění zapnout volnou transformaci
 	Animated zoom	Animované zvětšování
 	Apply auto tone	Použít automatický tón
 	Ask	Zeptat se
@@ -2523,3 +2525,66 @@ cameraRaw	Color	Barvy
 	Drag the center to move, the edge to resize, or just outside to rotate.	Tažením za střed posunete, za okraj změníte velikost a těsně mimo okraj otočíte.
 	Drag in the direction of the gradient.	Táhněte ve směru přechodu.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Tažením za koncový bod přechod upravíte, za střed jej posunete.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Vyberte složku pro soubory PNG vrstev
+	Layer PNG folder export is unavailable on this platform	Na této platformě nelze exportovat více vrstev do složky jako PNG
+	The document selected for PNG export is no longer active	Dokument vybraný pro export do PNG již není aktivní
+	Exported {exported} layers as PNG	Počet vrstev exportovaných do PNG: {exported}
+	Exported {exported} of {requested} layers as PNG	Vrstev exportovaných do PNG: {exported} z {requested}
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Optika
+cameraRaw	Distortion	Zkreslení
+cameraRaw	Chromatic Aberration	Chromatická aberace
+cameraRaw	Lens Blur	Rozostření objektivu
+cameraRaw	Blur Amount	Míra rozostření
+cameraRaw	Bokeh Shape	Tvar bokehu
+cameraRaw	Circle	Kruh
+cameraRaw	Hexagon	Šestiúhelník
+cameraRaw	Octagon	Osmiúhelník
+cameraRaw	Bokeh Boost	Zvýraznění bokehu
+cameraRaw	Focus Range	Rozsah zaostření
+cameraRaw	Pick Focus Point	Vybrat bod zaostření
+cameraRaw	Click the image to set focus.	Kliknutím na obrázek nastavíte zaostření.
+cameraRaw	Focus X	Zaostření X
+cameraRaw	Focus Y	Zaostření Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	Radiální změna měřítka kanálů vytváří barevné lemy. Kladné hodnoty zvětšují červený kanál a zmenšují modrý. Záporné hodnoty účinek obrátí.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Kladné hodnoty střed roztahují a záporné ho stahují. Okraje obrázku zůstávají pevné.
+cameraRaw	Film Simulation	Simulace filmu
+cameraRaw	Fotufilm color and tone profiles	Barevné a tonální profily Fotufilm
+cameraRaw	Color Negative	Barevné negativy
+cameraRaw	Color Reversal	Barevné diapozitivy
+cameraRaw	Black and White	Černobílé filmy
+cameraRaw	Motion Picture	Kinematografické filmy
+cameraRaw	Instant Film	Instantní filmy
+cameraRaw	Infrared Film	Infračervené filmy
+cameraRaw	No matching film stocks	Žádné odpovídající filmy
+cameraRaw	Film adjustments	Upravit film
+cameraRaw	Reset sliders	Obnovit posuvníky
+cameraRaw	Tone strength	Síla tónů
+cameraRaw	Color strength	Síla barev
+cameraRaw	Fade	Vyblednutí
+cameraRaw	Warmth	Teplota
+cameraRaw	Highlight softness	Zjemnění světel
+	Copy Layer Mask	Kopírovat masku vrstvy
+	The target layer already has a mask.	Cílová vrstva už má masku.
+	The target layer is locked.	Cílová vrstva je zamčená.
+cameraRaw	Film & Lens Glow	Záře filmu a objektivu
+cameraRaw	Film halation	Červená záře filmu
+cameraRaw	Lens bloom	Měkká záře objektivu
+cameraRaw	Horizontal streak	Vodorovný odlesk
+cameraRaw	Glow radius (px)	Poloměr záře (px)
+cameraRaw	Highlight threshold	Práh světel
+cameraRaw	Add to Film Favorites	Přidat k oblíbeným filmům
+cameraRaw	Remove from Film Favorites	Odebrat z oblíbených filmů
+cameraRaw	Show favorite films only	Zobrazit jen oblíbené filmy
+cameraRaw	Favorites	Oblíbené
+	Film Halation	Červená záře filmu
+	Lens Bloom	Měkká záře objektivu
+	Lens Streak	Vodorovný odlesk
+	Glow Radius	Poloměr záře (px)
+	Glow Threshold	Práh světel
+	Copy Smart Filter	Kopírovat inteligentní filtr
+	Copy Smart Filters	Kopírovat inteligentní filtry
+	Choose another smart object.	Vyberte jiný inteligentní objekt.

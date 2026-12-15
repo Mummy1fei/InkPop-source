@@ -848,6 +848,7 @@
 	Clear Samples	サンプルを消去
 	Click sets foreground · right-click sets background	クリックで前景色、右クリックで背景色を設定
 	Click the first point or press {key} to close · Esc cancels	最初の点をクリックするか {key} で閉じる · Esc でキャンセル
+	Tap {key} to close · Esc cancels	{key} を押して離すと閉じる · Esc でキャンセル
 	Click to add a point · drag off or {key}-click or Delete to remove	クリックで点を追加 · 外へドラッグ、{key}+クリック、Delete で削除
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	クリックで適用、{key}+クリックで上書き解除、ダブルクリックでスタイルオプション
 	Click to edit the gradient	クリックしてグラデーションを編集
@@ -1722,6 +1723,7 @@
 	Allow scripts to connect	スクリプトからの接続を許可
 	Always	常に
 	Always create smart objects when placing	配置時に常にスマートオブジェクトを作成
+	Enter Free Transform after placing	配置後に自由変形を開始
 	Animated zoom	アニメーションズーム
 	Apply auto tone	自動トーン補正を適用
 	Ask	確認する
@@ -2505,3 +2507,66 @@ cameraRaw	Color	カラー
 	Drag the center to move, the edge to resize, or just outside to rotate.	中央をドラッグして移動、縁で拡縮、縁のすぐ外側で回転します。
 	Drag in the direction of the gradient.	グラデーションの方向にドラッグします。
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	端点でグラデーションを調整し、中点で移動します。
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	レイヤー PNG の保存先フォルダーを選択
+	Layer PNG folder export is unavailable on this platform	このプラットフォームではレイヤーの PNG をフォルダーにまとめて書き出せません
+	The document selected for PNG export is no longer active	PNG の書き出し対象のドキュメントがアクティブではありません
+	Exported {exported} layers as PNG	{exported} レイヤーを PNG として書き出しました
+	Exported {exported} of {requested} layers as PNG	{requested} レイヤーのうち {exported} レイヤーを PNG として書き出しました
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	光学
+cameraRaw	Distortion	ゆがみ
+cameraRaw	Chromatic Aberration	色収差
+cameraRaw	Lens Blur	レンズぼかし
+cameraRaw	Blur Amount	ぼかしの量
+cameraRaw	Bokeh Shape	ボケの形状
+cameraRaw	Circle	円形
+cameraRaw	Hexagon	六角形
+cameraRaw	Octagon	八角形
+cameraRaw	Bokeh Boost	ボケの強調
+cameraRaw	Focus Range	フォーカス範囲
+cameraRaw	Pick Focus Point	焦点を選択
+cameraRaw	Click the image to set focus.	画像をクリックして焦点を設定します。
+cameraRaw	Focus X	焦点 X
+cameraRaw	Focus Y	焦点 Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	色チャンネルを放射状に拡大・縮小して色のにじみを作ります。正の値は赤を拡大し、青を縮小します。負の値は逆になります。
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	正の値は画像の中央を拡大し、負の値は縮小します。画像の縁は固定されます。
+cameraRaw	Film Simulation	フィルムシミュレーション
+cameraRaw	Fotufilm color and tone profiles	Fotufilm の色調・階調プロファイル
+cameraRaw	Color Negative	カラーネガ
+cameraRaw	Color Reversal	カラーリバーサル
+cameraRaw	Black and White	モノクロ
+cameraRaw	Motion Picture	映画用フィルム
+cameraRaw	Instant Film	インスタントフィルム
+cameraRaw	Infrared Film	赤外線フィルム
+cameraRaw	No matching film stocks	一致するフィルムがありません
+cameraRaw	Film adjustments	フィルム調整
+cameraRaw	Reset sliders	スライダーをリセット
+cameraRaw	Tone strength	階調の強さ
+cameraRaw	Color strength	色の強さ
+cameraRaw	Fade	フェード
+cameraRaw	Warmth	暖かみ
+cameraRaw	Highlight softness	ハイライトの柔らかさ
+	Copy Layer Mask	レイヤーマスクをコピー
+	The target layer already has a mask.	コピー先のレイヤーには既にマスクがあります。
+	The target layer is locked.	コピー先のレイヤーはロックされています。
+cameraRaw	Film & Lens Glow	フィルムとレンズの光彩
+cameraRaw	Film halation	ハレーション
+cameraRaw	Lens bloom	レンズブルーム
+cameraRaw	Horizontal streak	横方向の光条
+cameraRaw	Glow radius (px)	光彩の半径 (px)
+cameraRaw	Highlight threshold	ハイライトのしきい値
+cameraRaw	Add to Film Favorites	フィルムをお気に入りに追加
+cameraRaw	Remove from Film Favorites	フィルムをお気に入りから削除
+cameraRaw	Show favorite films only	お気に入りのフィルムのみ表示
+cameraRaw	Favorites	お気に入り
+	Film Halation	ハレーション
+	Lens Bloom	レンズブルーム
+	Lens Streak	横方向の光条
+	Glow Radius	光彩の半径 (px)
+	Glow Threshold	ハイライトのしきい値
+	Copy Smart Filter	スマートフィルターをコピー
+	Copy Smart Filters	スマートフィルターをすべてコピー
+	Choose another smart object.	別のスマートオブジェクトを選択してください。

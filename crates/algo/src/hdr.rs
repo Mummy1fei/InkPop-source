@@ -33,6 +33,13 @@ fn hat(z: f64) -> f64 {
     if z <= 127.5 { z } else { 255.0 - z }.max(0.0)
 }
 
+// Preserve the upper median for even counts and the exact float ordering, without
+// sorting or allocating merge-sort scratch for an entire alignment pyramid level.
+fn upper_median<T: Copy>(samples: &mut [T], compare: impl FnMut(&T, &T) -> std::cmp::Ordering) -> Option<T> {
+    let mid = samples.len() / 2;
+    (!samples.is_empty()).then(|| *samples.select_nth_unstable_by(mid, compare).1)
+}
+
 /// Relative exposures (linear factors, the darkest = 1) estimated from the images themselves:
 /// consecutive images (sorted by brightness) are compared on pixels well exposed in both.
 pub fn estimate_exposures(imgs: &[&[[f32; 4]]]) -> Vec<f64> {
@@ -52,8 +59,7 @@ pub fn estimate_exposures(imgs: &[&[[f32; 4]]]) -> Vec<f64> {
                 ((0.08..0.92).contains(&la) && (0.08..0.92).contains(&lb)).then(|| srgb_to_linear(lb) as f64 / srgb_to_linear(la).max(1e-6) as f64)
             })
             .collect();
-        ratios.sort_by(f64::total_cmp);
-        let r = if ratios.is_empty() { 2.0 } else { ratios[ratios.len() / 2].max(1.0) };
+        let r = upper_median(&mut ratios, f64::total_cmp).unwrap_or(2.0).max(1.0);
         ex[b] = ex[a] * r;
     }
     ex
@@ -74,9 +80,7 @@ fn shrink(w: usize, h: usize, g: &[f32]) -> (usize, usize, Vec<f32>) {
 }
 
 fn bitmaps(g: &[f32]) -> (Vec<bool>, Vec<bool>) {
-    let mut s: Vec<f32> = g.to_vec();
-    s.sort_by(f32::total_cmp);
-    let med = s[s.len() / 2];
+    let med = upper_median(&mut g.to_vec(), f32::total_cmp).unwrap_or_default();
     (g.iter().map(|v| *v > med).collect(), g.iter().map(|v| (v - med).abs() > 4.0 / 255.0).collect())
 }
 
@@ -243,7 +247,6 @@ pub fn merge(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &MergeOptions) -> M
         })
     });
     let mut px = vec![[0.0f32; 4]; w * h];
-    let mut ghost = vec![0.0f32; w * h];
     let resp = &response;
     par_rows(&mut px, w, 1, |y, row| {
         for (x, out) in row.iter_mut().enumerate() {
@@ -276,7 +279,7 @@ pub fn merge(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &MergeOptions) -> M
     let mut ghost_fraction = 0.0;
     if opts.remove_ghosts && p > 1 {
         // Weighted variance of per-exposure log radiance (luminance).
-        let score: Vec<f32> = crate::photo_util::par_map(w * h, |i| {
+        let mut ghost: Vec<f32> = crate::photo_util::par_map(w * h, |i| {
             let (mut s, mut s2, mut sw) = (0.0f64, 0.0f64, 0.0f64);
             for j in 0..p {
                 let q = imgs[j][i];
@@ -294,11 +297,9 @@ pub fn merge(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &MergeOptions) -> M
                 return 0.0;
             }
             let m = s / sw;
-            ((s2 / sw - m * m).max(0.0)).sqrt() as f32
+            let score = (s2 / sw - m * m).max(0.0).sqrt() as f32;
+            if score > 0.35 { 1.0 } else { 0.0 }
         });
-        for i in 0..w * h {
-            ghost[i] = if score[i] > 0.35 { 1.0 } else { 0.0 };
-        }
         // Grow and feather the mask.
         let r = (w.max(h) as f32 / 200.0).max(2.0);
         crate::fxutil::gauss_blur_n(&mut ghost, w, h, 1, r);
@@ -327,16 +328,25 @@ pub fn merge(w: usize, h: usize, imgs: &[&[[f32; 4]]], opts: &MergeOptions) -> M
                 ((0.15..0.85).contains(&v) && px[i][c] > 0.0).then(|| srgb_to_linear(v) as f64 / (px[i][c] as f64 * opts.exposures[base]))
             })
             .collect();
-        r.sort_by(f64::total_cmp);
-        let k = if r.is_empty() { 1.0 } else { r[r.len() / 2] } * opts.exposures[base];
+        let k = upper_median(&mut r, f64::total_cmp).unwrap_or(1.0) * opts.exposures[base];
         for q in px.iter_mut() {
             q[c] = (q[c] as f64 * k) as f32;
         }
     }
     let mut l: Vec<f32> = px.iter().step_by(13).filter(|q| q[3] > 0.0).map(|q| luma(*q).max(1e-9)).collect();
-    l.sort_by(f32::total_cmp);
-    let stops = if l.is_empty() { 0.0 } else { (l[(l.len() as f64 * 0.999) as usize % l.len()] as f64 / l[l.len() / 100] as f64).log2() };
+    let stops = dynamic_range(&mut l);
     Merged { px, response, ghost_base: base, ghost_fraction, stops }
+}
+
+fn dynamic_range(luma: &mut [f32]) -> f64 {
+    if luma.is_empty() {
+        return 0.0;
+    }
+    let low = luma.len() / 100;
+    let high = (luma.len() as f64 * 0.999) as usize;
+    let (_, lo, upper) = luma.select_nth_unstable_by(low, f32::total_cmp);
+    let hi = if high == low { *lo } else { *upper.select_nth_unstable_by(high - low - 1, f32::total_cmp).1 };
+    (hi as f64 / *lo as f64).log2()
 }
 
 // ---------- tone mapping ----------
@@ -350,14 +360,18 @@ pub enum ToneMethod {
     EqualizeHistogram,
 }
 
-/// Tone maps linear radiance to display-encoded (sRGB curve) values in `0..=1`.
-pub fn tone_map(px: &mut [[f32; 4]], w: usize, h: usize, method: &ToneMethod) {
+fn middle_grey_scale(px: &[[f32; 4]]) -> f32 {
     let n = px.iter().filter(|q| q[3] > 0.0).count().max(1);
     let log_mean = (px.iter().filter(|q| q[3] > 0.0).map(|q| (luma(*q).max(1e-6) as f64).ln()).sum::<f64>() / n as f64).exp() as f32;
+    0.18 / log_mean.max(1e-6)
+}
+
+/// Tone maps linear radiance to display-encoded (sRGB curve) values in `0..=1`.
+pub fn tone_map(px: &mut [[f32; 4]], w: usize, h: usize, method: &ToneMethod) {
     match method {
         ToneMethod::LocalAdaptation(p) => {
             // Key the scene to middle grey, compress in log luminance, then encode.
-            let k = 0.18 / log_mean.max(1e-6);
+            let k = middle_grey_scale(px);
             for q in px.iter_mut() {
                 for c in 0..3 {
                     q[c] *= k;
@@ -380,7 +394,7 @@ pub fn tone_map(px: &mut [[f32; 4]], w: usize, h: usize, method: &ToneMethod) {
             }
         }
         ToneMethod::HighlightCompression => {
-            let k = 0.18 / log_mean.max(1e-6);
+            let k = middle_grey_scale(px);
             for q in px.iter_mut() {
                 let l = luma(*q) * k;
                 let ld = l / (1.0 + l);
@@ -424,6 +438,49 @@ pub fn tone_map(px: &mut [[f32; 4]], w: usize, h: usize, method: &ToneMethod) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sorted_bitmaps(g: &[f32]) -> (Vec<bool>, Vec<bool>) {
+        let mut s = g.to_vec();
+        s.sort_by(f32::total_cmp);
+        let med = s[s.len() / 2];
+        (g.iter().map(|v| *v > med).collect(), g.iter().map(|v| (v - med).abs() > 4.0 / 255.0).collect())
+    }
+
+    #[test]
+    fn selection_matches_sorted_hdr_statistics() {
+        assert_eq!(upper_median::<f64>(&mut [], f64::total_cmp), None);
+        assert_eq!(dynamic_range(&mut []), 0.0);
+        for len in [1, 2, 3, 19, 99, 100, 101, 999, 1000, 1001, 65537] {
+            let mut v: Vec<_> = (0..len).map(|i| ((i * 73) % 107 + 1) as f32 / 108.0).collect();
+            assert_eq!(bitmaps(&v), sorted_bitmaps(&v));
+            let actual = dynamic_range(&mut v);
+            v.sort_by(f32::total_cmp);
+            let expected = (v[(len as f64 * 0.999) as usize] as f64 / v[len / 100] as f64).log2();
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+        let special = [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0];
+        let mut v = special;
+        assert_eq!(upper_median(&mut v, f64::total_cmp).map(f64::to_bits), Some(0.0_f64.to_bits()));
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn hdr_bitmap_benchmark() {
+        let pixels: Vec<_> = (0..2048_u32 * 1536).map(|i| i.wrapping_mul(2654435761).rotate_left(13) as f32 / u32::MAX as f32).collect();
+        assert_eq!(bitmaps(&pixels), sorted_bitmaps(&pixels));
+        type BitmapFn = fn(&[f32]) -> (Vec<bool>, Vec<bool>);
+        let measure = |f: BitmapFn| {
+            let mut samples = [0; 5];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                std::hint::black_box(f(std::hint::black_box(&pixels)));
+                *sample = start.elapsed().as_micros();
+            }
+            samples.sort_unstable();
+            samples[2]
+        };
+        eprintln!("HDR bitmap median of 5 (us): sorted={} selected={}", measure(sorted_bitmaps), measure(bitmaps));
+    }
 
     /// A radiance map with a wide range, the camera's response a gamma-ish curve.
     fn scene(w: usize, h: usize) -> Vec<[f32; 3]> {

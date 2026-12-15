@@ -756,22 +756,7 @@ pub struct TextEdit {
     pub preedit: Option<(usize, usize)>,
 }
 
-/// View-menu overlays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Extras {
-    pub rulers: bool,
-    pub grid: bool,
-    pub guides: bool,
-    pub snap: bool,
-    pub lock_guides: bool,
-}
-
-impl Default for Extras {
-    fn default() -> Self {
-        Self { rulers: false, grid: false, guides: true, snap: true, lock_guides: false }
-    }
-}
+pub use photocraft_engine::prefs::view::Overlays as Extras;
 
 /// Selected tab per dock card.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

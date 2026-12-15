@@ -56,7 +56,7 @@ fn harness(kind: ThemeKind, size: egui::Vec2, gpu: bool) -> Harness<'static, Fix
         app.services.request_recent_thumbnail = Some(Box::new(|path| {
             let index = path.bytes().rfind(u8::is_ascii_digit).unwrap_or(b'0').saturating_sub(b'0') as usize;
             let (sender, receiver) = mpsc::channel();
-            sender.send(Some(image(index))).unwrap();
+            sender.send(RecentThumbnail::Available(Some(image(index)))).unwrap();
             receiver
         }));
         if kind == ThemeKind::StudioLight {
@@ -71,7 +71,8 @@ fn harness(kind: ThemeKind, size: egui::Vec2, gpu: bool) -> Harness<'static, Fix
 }
 
 fn update_cache(state: &mut HomeState, ctx: &egui::Context, frame: u64, paths: &[String], service: &crate::RecentThumbnailFn) {
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| state.update(ui.ctx(), frame, paths, Some(service)));
+    let input = egui::RawInput { time: Some(frame as f64 / 60.0), ..Default::default() };
+    let mut output = ctx.run_ui(input, |ui| state.update(ui.ctx(), frame, paths, paths.len(), Some(service)));
     output.textures_delta.clear();
 }
 
@@ -92,62 +93,76 @@ fn home_preview_has_one_inflight_and_caches_success_and_failure_without_repeatin
         update_cache(&mut state, &ctx, frame, &paths, &service);
     }
     assert_eq!(count.get(), 1, "waiting for a worker must not start a request every frame");
-    sender.send(None).unwrap();
+    sender.send(RecentThumbnail::Available(None)).unwrap();
     for frame in 12..24 {
         update_cache(&mut state, &ctx, frame, &paths, &service);
     }
     assert_eq!(count.get(), 1, "failed previews are memoized for this Home visit");
-    assert!(state.cache[&paths[0]].is_none());
+    assert!(state.cache[&paths[0]].preview.is_none());
+    assert!(!state.is_missing(&paths[0]));
 }
 
 #[test]
-fn recent_preview_shares_one_physical_boundary_with_its_transparency_grid_v117() {
+fn recent_preview_covers_one_pixel_aligned_square_with_a_centered_crop() {
     for ppp in [1.0_f32, 1.25, 1.5, 2.0] {
         let ctx = egui::Context::default();
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
-        let paths = vec!["opaque".to_owned(), "alpha".to_owned()];
+        let paths = ["wide", "tall alpha", "square", "missing"].map(str::to_owned);
         let service: crate::RecentThumbnailFn = Box::new(|path| {
-            let mut pixels = egui::ColorImage::filled([33, 22], Color32::RED);
-            if path == "alpha" {
-                pixels.pixels[330] = Color32::TRANSPARENT;
-            }
+            let image = match path {
+                "wide" => Some(egui::ColorImage::filled([48, 24], Color32::RED)),
+                "tall alpha" => Some(egui::ColorImage::filled([24, 48], Color32::TRANSPARENT)),
+                "square" => Some(egui::ColorImage::filled([32, 32], Color32::RED)),
+                _ => None,
+            };
             let (sender, receiver) = mpsc::channel();
-            sender.send(Some(pixels)).unwrap();
+            sender.send(RecentThumbnail::Available(image)).unwrap();
             receiver
         });
-        for frame in 0..4 {
+        for frame in 0..6 {
             update_cache(&mut app.home, &ctx, frame, &paths, &service);
         }
         let checker_id = app.home.checker.as_ref().unwrap().id();
-        for (index, path) in paths.iter().enumerate() {
-            let preview = app.home.cache[path].as_ref().unwrap();
-            assert_eq!(preview.has_alpha, index == 1);
+        let crops = [
+            Some(Rect::from_min_max(pos2(0.25, 0.0), pos2(0.75, 1.0))),
+            Some(Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75))),
+            Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
+            None,
+        ];
+        for (path, crop) in paths.iter().zip(crops) {
             let mut input = egui::RawInput::default();
             input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
             let output = ctx.run_ui(input, |ui| {
                 ui.add_space(11.35);
-                card(&app, ui, path, 155.63, 103.75);
+                card(&app, ui, path, 155.63);
             });
-            let clipped_rect = |id| {
-                output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r) if r.brush.as_ref().is_some_and(|b| b.fill_texture_id == id) => Some((r.rect, r.corner_radius, shape.clip_rect)),
-                    _ => None,
-                })
-            };
-            let (rect, corners, clip) = clipped_rect(preview.texture.id()).unwrap();
-            assert_eq!(rect, rect.round_to_pixels(ppp));
-            // The letterbox backing has the actual card painter's clip, including
-            // any fractional edges inherited from the parent layout.
-            let card_clip = output
+            let (backing, card_clip) = output
                 .shapes
                 .iter()
                 .find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r) if r.brush.is_none() && r.fill == Tokens::get(&ctx).field => Some(shape.clip_rect),
+                    egui::Shape::Rect(r) if r.brush.is_none() && r.fill == Tokens::get(&ctx).field => Some((r, shape.clip_rect)),
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(clip, rect.intersect(card_clip));
-            assert_eq!(clipped_rect(checker_id), (index == 1).then_some((rect, corners, clip)));
+            assert_eq!(backing.rect, backing.rect.round_to_pixels(ppp));
+            assert!((backing.rect.width() - backing.rect.height()).abs() < 0.001);
+            let textured_rect = |id| {
+                output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) => r.brush.as_ref().filter(|b| b.fill_texture_id == id).map(|b| (r.rect, r.corner_radius, shape.clip_rect, b.uv)),
+                    _ => None,
+                })
+            };
+            let clip = backing.rect.intersect(card_clip);
+            if let (Some(preview), Some(crop)) = (&app.home.cache[path].preview, crop) {
+                assert_eq!(textured_rect(preview.texture.id()), Some((backing.rect, backing.corner_radius, clip, crop)));
+            } else {
+                assert!(app.home.cache[path].preview.is_none() && crop.is_none());
+            }
+            let expected_checker = (path == "tall alpha").then(|| {
+                let uv = Rect::from_min_size(egui::Pos2::ZERO, backing.rect.size() / 12.0);
+                (backing.rect, backing.corner_radius, clip, uv)
+            });
+            assert_eq!(textured_rect(checker_id), expected_checker);
         }
     }
 }
@@ -161,7 +176,7 @@ fn home_preview_invalidation_reloads_once_and_bounds_the_completed_cache_to_eigh
     let service: crate::RecentThumbnailFn = Box::new(move |_| {
         counted.set(counted.get() + 1);
         let (sender, receiver) = mpsc::channel();
-        sender.send(Some(image(0))).unwrap();
+        sender.send(RecentThumbnail::Available(Some(image(0)))).unwrap();
         receiver
     });
     let paths = recent();
@@ -170,7 +185,7 @@ fn home_preview_invalidation_reloads_once_and_bounds_the_completed_cache_to_eigh
     }
     assert_eq!(count.get(), 8);
     assert_eq!(state.cache.len(), 8);
-    assert!(state.cache.values().all(Option::is_some));
+    assert!(state.cache.values().all(|entry| entry.preview.is_some()));
     state.invalidate(&paths[0]);
     for frame in 12..16 {
         update_cache(&mut state, &ctx, frame, &paths, &service);
@@ -187,8 +202,8 @@ fn home_preview_invalidation_reloads_once_and_bounds_the_completed_cache_to_eigh
 
 #[test]
 fn home_recent_cards_keep_order_and_reflow_without_horizontal_overflow_v70() {
-    for (width, expected) in [(2400.0, 4), (1440.0, 4), (900.0, 3), (470.0, 2), (360.0, 1)] {
-        let mut h = harness(ThemeKind::StudioLight, vec2(width, 900.0), false);
+    for (width, height, expected) in [(2400.0, 900.0, 5), (1747.0, 1155.0, 5), (1440.0, 900.0, 4), (900.0, 900.0, 3), (470.0, 900.0, 2), (360.0, 900.0, 1)] {
+        let mut h = harness(ThemeKind::StudioLight, vec2(width, height), false);
         h.run_steps(12);
         let first = h.get_by_label("Study 01.png").rect();
         let visible: Vec<_> = (1..=8).filter_map(|index| h.query_by_label(&format!("Study {index:02}.png")).map(|node| node.rect())).collect();
@@ -197,6 +212,7 @@ fn home_recent_cards_keep_order_and_reflow_without_horizontal_overflow_v70() {
         for rect in visible {
             assert!(rect.left() >= 0.0 && rect.right() <= width + 0.5, "card must remain horizontally reachable at {width}: {rect:?}");
             assert!(rect.bottom() < h.get_by_label(crate::welcome_links::COPYRIGHT).rect().top(), "only complete cards above the footer may be displayed");
+            assert!((rect.height() - CAPTION_HEIGHT - rect.width()).abs() < 0.1, "the preview is square after accounting for its caption");
         }
         if width >= 900.0 {
             assert!(h.get_by_label_contains("New document").rect().right() < first.left(), "actions belong to the left column");
@@ -207,7 +223,7 @@ fn home_recent_cards_keep_order_and_reflow_without_horizontal_overflow_v70() {
         assert!(title.bottom() < action.top(), "the title should stay above its actions");
         assert_eq!(crate::welcome_links::COPYRIGHT, "©2026 Mummy-fei · InkPop");
         if width == 2400.0 {
-            let last = h.get_by_label("Study 04.png").rect();
+            let last = h.get_by_label("Study 05.png").rect();
             let grid_center = (first.left() + last.right()) / 2.0;
             let actions = h.get_by_label_contains("New document").rect();
             assert!(actions.left() >= 300.0 && actions.top() >= 100.0, "wide Home actions need meaningful side and top breathing room: {actions:?}");
@@ -219,6 +235,72 @@ fn home_recent_cards_keep_order_and_reflow_without_horizontal_overflow_v70() {
         assert!(h.query_by_label("open source").is_none());
         assert!(h.get_by_label(crate::welcome_links::COPYRIGHT).rect().top() > first.bottom(), "copyright follows the cards, never overlays them");
     }
+}
+
+#[test]
+fn missing_paths_take_no_welcome_slots_and_existing_no_thumbnail_cards_stay() {
+    let mut h = harness(ThemeKind::StudioLight, vec2(1100.0, 480.0), false);
+    let paths = recent();
+    h.state_mut().app.home = HomeState::default();
+    h.state_mut().app.services.request_recent_thumbnail = Some(Box::new(|path| {
+        let (sender, receiver) = mpsc::channel();
+        let result = if path.ends_with("01.png") || path.ends_with("02.png") {
+            RecentThumbnail::Missing
+        } else if path.ends_with("03.png") {
+            RecentThumbnail::Available(None)
+        } else {
+            RecentThumbnail::Available(Some(image(0)))
+        };
+        sender.send(result).unwrap();
+        receiver
+    }));
+    h.run_steps(16);
+    for name in ["Study 01.png", "Study 02.png"] {
+        assert!(h.query_by_label(name).is_none());
+    }
+    let first = h.get_by_label("Study 03.png").rect();
+    let second = h.get_by_label("Study 04.png").rect();
+    let backfill = h.get_by_label("Study 06.png").rect();
+    assert_eq!(first.top(), backfill.top());
+    assert!((second.left() - first.right() - GAP).abs() < 0.01);
+    assert!(h.query_by_label("Study 07.png").is_none());
+    assert_eq!(h.state().app.ui.recent_files, paths);
+}
+
+#[test]
+fn available_pending_card_is_kept_and_missing_path_is_rechecked_without_starving_backfill() {
+    let ctx = egui::Context::default();
+    let mut state = HomeState::default();
+    let paths = ["gone", "valid", "older"].map(str::to_owned);
+    let inquiries = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let responses = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let tracked = inquiries.clone();
+    let senders = responses.clone();
+    let service: crate::RecentThumbnailFn = Box::new(move |path| {
+        let (sender, receiver) = mpsc::channel();
+        tracked.borrow_mut().push(path.to_owned());
+        senders.borrow_mut().push(sender);
+        receiver
+    });
+    let step = |state: &mut HomeState, frame, time| {
+        let _ = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| state.update(ui.ctx(), frame, &paths, 2, Some(&service)));
+    };
+    step(&mut state, 0, 0.0);
+    responses.borrow()[0].send(RecentThumbnail::Missing).unwrap();
+    step(&mut state, 1, 0.1);
+    responses.borrow()[1].send(RecentThumbnail::Loading).unwrap();
+    step(&mut state, 2, 6.0);
+    assert!(state.is_missing("gone"));
+    assert!(!state.cache["valid"].missing && state.cache["valid"].preview.is_none() && state.pending.is_some());
+    responses.borrow()[1].send(RecentThumbnail::Available(None)).unwrap();
+    step(&mut state, 3, 7.0);
+    assert_eq!(inquiries.borrow().as_slice(), ["gone", "valid", "older"]);
+    responses.borrow()[2].send(RecentThumbnail::Available(None)).unwrap();
+    step(&mut state, 4, 7.1);
+    assert_eq!(inquiries.borrow().as_slice(), ["gone", "valid", "older", "gone"]);
+    responses.borrow()[3].send(RecentThumbnail::Available(None)).unwrap();
+    step(&mut state, 5, 7.2);
+    assert!(!state.is_missing("gone"));
 }
 
 #[test]
@@ -319,16 +401,20 @@ fn home_gpu_visual_v99() {
 }
 
 #[test]
-fn home_twenty_recent_documents_use_five_complete_rows_on_one_page_v71() {
+fn home_twenty_recent_documents_fit_in_complete_rows_on_one_page() {
+    for (size, count) in [(vec2(1440.0, 1350.0), 4), (vec2(1747.0, 1155.0), 5), (vec2(2400.0, 1350.0), 5)] {
+        let mut h = harness(ThemeKind::StudioLight, size, false);
+        h.state_mut().app.ui.recent_files = (1..=20).map(|index| format!("/inkpop-synthetic/Study {index:02}.png")).collect();
+        h.run_steps(24);
+        let first = h.get_by_label("Study 01.png").rect();
+        let second_row = h.get_by_label(&format!("Study {:02}.png", count + 1)).rect();
+        let last = h.get_by_label("Study 20.png").rect();
+        let expected_rows = 20 / count;
+        assert!((last.top() - first.top() - (second_row.top() - first.top()) * (expected_rows - 1) as f32).abs() < 1.0);
+        assert_eq!(h.state().app.home.cache.len(), 20);
+        assert!(h.get_by_label(crate::welcome_links::COPYRIGHT).rect().top() > last.bottom());
+    }
     let mut h = harness(ThemeKind::StudioLight, vec2(2400.0, 1350.0), false);
-    h.state_mut().app.ui.recent_files = (1..=20).map(|index| format!("/inkpop-synthetic/Study {index:02}.png")).collect();
-    h.run_steps(24);
-    let first = h.get_by_label("Study 01.png").rect();
-    let last = h.get_by_label("Study 20.png").rect();
-    assert!(last.top() > first.bottom() * 2.0, "the list must extend beyond the original two rows");
-    assert!(last.bottom() < 1290.0, "five rows should fit a tall viewport: {last:?}");
-    assert_eq!(h.state().app.home.cache.len(), 20);
-    assert!(h.get_by_label(crate::welcome_links::COPYRIGHT).rect().top() > last.bottom());
     h.state_mut().app.ui.recent_files = (1..=120).map(|index| format!("/inkpop-synthetic/Study {index:03}.png")).collect();
     h.run_steps(104);
     assert_eq!(h.state().app.home.cache.len(), 20, "only the visible page receives preview textures");

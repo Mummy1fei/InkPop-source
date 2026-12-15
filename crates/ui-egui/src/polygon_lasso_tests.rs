@@ -143,6 +143,105 @@ fn steps(h: &Harness<'static, PhotocraftApp>) -> usize {
     h.state().session.active().unwrap().history.entries().len()
 }
 
+fn place_polyline(h: &mut Harness<'static, PhotocraftApp>, points: &[(f32, f32)]) {
+    for &(x, y) in points {
+        click(h, x, y, Modifiers::NONE);
+        h.run_steps(30);
+    }
+}
+
+fn control(h: &mut Harness<'static, PhotocraftApp>, held: bool) {
+    modifier_key(h, egui::Key::ControlLeft, Modifiers::CTRL | Modifiers::COMMAND, held);
+}
+
+fn modifier_key(h: &mut Harness<'static, PhotocraftApp>, key: egui::Key, mods: Modifiers, held: bool) {
+    // The native event loop sends the modifier change before the physical key event.
+    let modifiers = if held { mods } else { Modifiers::NONE };
+    h.event(egui::Event::ModifiersChanged(modifiers));
+    h.event(egui::Event::Key { key, physical_key: Some(key), pressed: held, repeat: false, modifiers });
+    h.run_steps(1);
+}
+
+#[test]
+fn tapping_control_closes_at_the_last_placed_vertex_in_one_undo_step() {
+    let mut h = harness();
+    h.state_mut().run("select.rect", json!({"x": 200, "y": 150, "width": 100, "height": 100})).unwrap();
+    let before = steps(&h);
+    place_polyline(&mut h, &[(50.0, 50.0), (150.0, 50.0)]);
+    control(&mut h, true);
+    control(&mut h, false);
+    assert_eq!(h.state().ui.polygon.len(), 2, "two points cannot close a polygon");
+    place_polyline(&mut h, &[(150.0, 150.0)]);
+    let away_from_start = screen(&h, 220.0, 175.0);
+    h.event(egui::Event::PointerMoved(away_from_start));
+    control(&mut h, true);
+    assert_eq!(h.state().ui.polygon.len(), 3, "keep the shape open until release so Ctrl can be chorded");
+    control(&mut h, false);
+    assert!(h.state().ui.polygon.is_empty());
+    assert!(selection(&h).is_some_and(|r| near(r, 50, 50, 150, 150)), "{:?}", selection(&h));
+    assert_eq!(steps(&h), before + 1);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert!(selection(&h).is_some_and(|r| near(r, 200, 150, 300, 250)), "{:?}", selection(&h));
+}
+
+#[test]
+fn tapping_command_handles_the_physical_mac_super_key() {
+    let mut h = harness();
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    place_polyline(&mut h, &[(50.0, 50.0), (150.0, 50.0), (150.0, 150.0)]);
+    let mods = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    modifier_key(&mut h, egui::Key::SuperRight, mods, true);
+    assert_eq!(h.state().ui.polygon.len(), 3);
+    modifier_key(&mut h, egui::Key::SuperRight, mods, false);
+    assert!(h.state().ui.polygon.is_empty());
+    assert!(selection(&h).is_some_and(|r| near(r, 50, 50, 150, 150)), "{:?}", selection(&h));
+}
+
+#[test]
+fn control_click_places_an_additive_final_vertex_even_if_control_is_released_before_the_mouse() {
+    let mut h = harness();
+    h.state_mut().run("select.rect", json!({"x": 200, "y": 150, "width": 100, "height": 100})).unwrap();
+    click(&mut h, 50.0, 50.0, Modifiers::SHIFT);
+    h.run_steps(30);
+    place_polyline(&mut h, &[(150.0, 50.0)]);
+    let p = screen(&h, 150.0, 150.0);
+    h.event(egui::Event::PointerMoved(p));
+    control(&mut h, true);
+    button(&mut h, p, true, Modifiers::CTRL | Modifiers::COMMAND);
+    control(&mut h, false);
+    assert_eq!(h.state().ui.polygon.len(), 2);
+    button(&mut h, p, false, Modifiers::NONE);
+    assert!(h.state().ui.polygon.is_empty());
+    assert!(selection(&h).is_some_and(|r| near(r, 50, 50, 300, 250)), "{:?}", selection(&h));
+}
+
+#[test]
+fn control_z_undoes_without_finishing_the_polygon() {
+    let mut h = harness();
+    h.state_mut().run("select.rect", json!({"x": 200, "y": 150, "width": 100, "height": 100})).unwrap();
+    place_polyline(&mut h, &[(50.0, 50.0), (150.0, 50.0), (150.0, 150.0)]);
+    control(&mut h, true);
+    for pressed in [true, false] {
+        h.event(egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers: Modifiers::CTRL | Modifiers::COMMAND });
+        h.run_steps(1);
+    }
+    control(&mut h, false);
+    assert_eq!(h.state().ui.polygon.len(), 3);
+    assert!(selection(&h).is_none(), "Ctrl+Z undoes the earlier rectangle");
+}
+
+#[test]
+fn changing_documents_clears_a_polygon_armed_for_control_release() {
+    let mut h = harness();
+    place_polyline(&mut h, &[(50.0, 50.0), (150.0, 50.0), (150.0, 150.0)]);
+    control(&mut h, true);
+    h.state_mut().run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    h.state_mut().sync_views();
+    control(&mut h, false);
+    assert!(h.state().ui.polygon.is_empty());
+    assert!(h.state().session.documents().iter().all(|s| s.doc.selection.is_none()));
+}
+
 /// A new polygon hides the selection it will replace; Esc brings it back untouched.
 #[test]
 fn a_new_polygon_hides_the_selection_and_esc_restores_it() {

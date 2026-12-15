@@ -408,6 +408,8 @@ pub mod layers;
 mod layout;
 pub mod load;
 mod memory;
+mod menu_motion;
+pub use menu_motion::{MenuHighlight, menu_motion_scope};
 pub mod os;
 mod painter;
 mod pass_state;

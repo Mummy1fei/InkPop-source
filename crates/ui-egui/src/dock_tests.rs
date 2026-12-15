@@ -112,6 +112,38 @@ fn actual_brush_rail_button_toggles_legacy_and_container_windows_in_all_themes()
 }
 
 #[test]
+fn character_rail_restores_the_minimized_host_and_keeps_its_selected_paragraph_tab() {
+    use crate::panel_workspace::{Container, Tab};
+    use egui_kittest::kittest::Queryable;
+    let (mut app, _, _) = app_with_layers();
+    app.ui.panels.character = true;
+    app.ui.dock.containers = vec![Container {
+        id: 91,
+        tabs: vec![Tab { group: Group::Character, index: 0 }, Tab { group: Group::Character, index: 1 }],
+        selected: 1,
+        floating: true,
+        minimized: true,
+        position: [280.0, 154.0],
+        size: [340.0, 360.0],
+        ..Default::default()
+    }];
+    let saved = snapshot(&app);
+    app.ui.dock.containers.clear();
+    apply(&mut app, &saved);
+    let mut h = harness(app, vec2(1440.0, 950.0), ThemeKind::StudioLight);
+    assert_eq!(crate::panel_workspace::native::active_viewport(h.state(), 91), None);
+    // The minimized host exposes its selected tab, not the group's first tab.
+    let paragraph_label = crate::i18n::tr(crate::i18n::current(), "Paragraph");
+    h.get_by_label(paragraph_label).click();
+    h.step();
+    let host = &h.state().ui.dock.containers[0];
+    assert!(host.floating && !host.closed && !host.minimized);
+    assert_eq!(host.selected, 1);
+    assert_eq!(host.position, [280.0, 154.0]);
+    assert!(crate::panel_workspace::native::active_viewport(h.state(), host.id).is_some());
+}
+
+#[test]
 fn reveal_recreates_color_missing_from_saved_containers() {
     let (mut app, _, _) = app_with_layers();
     app.ui.dock.containers =

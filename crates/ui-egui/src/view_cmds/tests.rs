@@ -1,5 +1,6 @@
 use super::*;
 use crate::menus::{invoke as menu, is_live, menu_items};
+use std::{cell::RefCell, rc::Rc};
 
 fn app_with(n: usize) -> (PhotocraftApp, egui::Context) {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
@@ -57,6 +58,98 @@ fn show_snap_extras_and_screen_modes_are_state() {
     let v = serde_json::to_value(&app.ui).unwrap();
     assert_eq!(v["view"]["screen_mode"], "fullScreen");
     assert_eq!(v["view"]["show"]["layer_edges"], true);
+}
+
+fn reopen_profile(stored: &Rc<RefCell<String>>) -> PhotocraftApp {
+    let (read, write) = (Rc::clone(stored), Rc::clone(stored));
+    let services = crate::Services {
+        load_prefs: Some(Box::new(move || Some(read.borrow().clone()))),
+        save_prefs: Some(Box::new(move |text| {
+            *write.borrow_mut() = text.to_owned();
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    PhotocraftApp::new(photocraft_engine::Session::new(), services)
+}
+
+#[test]
+fn view_settings_restore_after_restart_and_reset_without_touching_other_preferences() {
+    let stored = Rc::new(RefCell::new(
+        json!({
+            "version": 2, "general": {"placeModeVersion": 1},
+            "interface":{"language":"fr"}, "testProfileMetadata":{"keep":true},
+        })
+        .to_string(),
+    ));
+    let ctx = egui::Context::default();
+    let mut app = reopen_profile(&stored);
+    assert_eq!(checked(&app, "view.show.smartGuides"), Some(true), "old profiles keep the existing default");
+    for id in [
+        "view.show.smartGuides",
+        "view.show.pixelGrid",
+        "view.rulers",
+        "view.snap",
+        "view.show.grid",
+        "view.show.guides",
+        "view.lockGuides",
+        "view.snapTo.none",
+        "view.snapTo.grid",
+        "view.extras",
+        "view.flipHorizontal",
+    ] {
+        menu(&mut app, &ctx, id, json!({})).unwrap();
+    }
+    menu(&mut app, &ctx, "view.show.showExtrasOptions", json!({"notes":false})).unwrap();
+    assert!(app.ui.view.flip_horizontal);
+    assert_eq!(crate::prefs_ui::persist(&mut app, 0.0), None);
+
+    let mut restored = reopen_profile(&stored);
+    for (id, want) in [
+        ("view.show.smartGuides", false),
+        ("view.show.pixelGrid", false),
+        ("view.show.notes", false),
+        ("view.rulers", true),
+        ("view.snap", false),
+        ("view.show.grid", true),
+        ("view.show.guides", false),
+        ("view.lockGuides", true),
+        ("view.snapTo.documentBounds", false),
+        ("view.snapTo.grid", true),
+        ("view.extras", false),
+        ("view.flipHorizontal", false),
+    ] {
+        assert_eq!(checked(&restored, id), Some(want), "{id}");
+    }
+    let prefs_dialog = crate::prefs_ui::open_preferences(&mut restored, "interface");
+    crate::prefs_ui::apply(&mut restored, prefs_dialog).unwrap();
+    assert_eq!(checked(&restored, "view.show.smartGuides"), Some(false), "applying another section keeps menu flags");
+
+    restored.run("prefs.reset", json!({"path": "viewSettings"})).unwrap();
+    assert_eq!(checked(&restored, "view.show.smartGuides"), Some(true));
+    assert!(!restored.ui.extras.rulers);
+    assert_eq!(crate::prefs_ui::persist(&mut restored, 1.0), None);
+    let reset = reopen_profile(&stored);
+    assert_eq!(reset.session.prefs().view_settings, Default::default());
+    assert_eq!(reset.session.prefs().interface.language, "fr");
+    let written: Value = serde_json::from_str(&stored.borrow()).unwrap();
+    assert_eq!(written["testProfileMetadata"], json!({"keep":true}));
+}
+
+#[test]
+fn view_settings_merge_independent_writes_from_a_shared_profile() {
+    let stored = Rc::new(RefCell::new(json!({"version": 2, "general": {"placeModeVersion": 1}}).to_string()));
+    let ctx = egui::Context::default();
+    let mut first = reopen_profile(&stored);
+    let mut second = reopen_profile(&stored);
+    menu(&mut first, &ctx, "view.show.smartGuides", json!({})).unwrap();
+    assert_eq!(crate::prefs_ui::persist(&mut first, 0.0), None);
+    second.run("prefs.set", json!({"path": "viewSettings.snapTo.layers", "value": false})).unwrap();
+    assert_eq!(checked(&second, "view.snapTo.layers"), Some(false), "direct preference edits update the current view");
+    assert_eq!(crate::prefs_ui::persist(&mut second, 0.0), None);
+    let restored = reopen_profile(&stored);
+    assert_eq!(checked(&restored, "view.show.smartGuides"), Some(false));
+    assert_eq!(checked(&restored, "view.snapTo.layers"), Some(false));
 }
 
 #[test]

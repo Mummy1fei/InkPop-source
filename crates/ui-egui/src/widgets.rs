@@ -75,11 +75,18 @@ pub fn card_ex_with_compact_body(
     if t.pro {
         return pro_panel(ui, id, tabs, selected, collapsed, compact_body, body);
     }
-    let frame = egui::Frame::NONE
-        .fill(t.card)
-        .stroke(Stroke::new(1.0, t.card_border))
-        .corner_radius(CornerRadius::same(t.radius as u8))
-        .inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: if collapsed { 6 } else { 10 } });
+    let studio = t.kind.is_studio();
+    let mut margin = egui::Margin { left: 8, right: 8, top: 6, bottom: if collapsed { 6 } else { 10 } };
+    let border = Stroke::new(1.0, t.card_border);
+    let mut corners = CornerRadius::same(t.radius as u8);
+    if studio {
+        // Keep the card concentric with its top tabs: inner radius + inset + border.
+        margin.top = margin.left;
+        margin.bottom -= 2;
+        let top_radius = (t.radius_sm + f32::from(margin.left) + border.width) as u8;
+        corners = CornerRadius { nw: top_radius, ne: top_radius, ..corners };
+    }
+    let frame = egui::Frame::NONE.fill(t.card).stroke(border).corner_radius(corners).inner_margin(margin);
     let out = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -89,8 +96,8 @@ pub fn card_ex_with_compact_body(
             // Pill tabs left of the menu button; they elide or overflow into a chevron (#151).
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
             if let Some(fill) = theme::palette::override_color(ui.ctx(), ColorSlot::PanelTitle) {
-                let header = Rect::from_min_max(row.min - vec2(7.0, 5.0), row.max + vec2(7.0, 1.0));
-                let radius = (t.radius - 1.0).max(0.0) as u8;
+                let header = Rect::from_min_max(row.min - vec2(7.0, f32::from(margin.top) - 1.0), row.max + vec2(7.0, 1.0));
+                let radius = corners.nw.saturating_sub(1);
                 ui.painter().rect_filled(header, CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 }, fill);
             }
             let tip = crate::i18n::fmt(tl!("{name} options"), &[("name", tl!(tabs.get(*selected).copied().unwrap_or(id)))]);
@@ -100,7 +107,7 @@ pub fn card_ex_with_compact_body(
             let tabs_out = crate::tab_strip::pill_tabs(ui, ui.id().with((id, "tabs")), area, tabs, selected);
             if !collapsed {
                 ui.add_space(if compact_body { 2.0 } else { 6.0 });
-                body(ui, *selected);
+                panel_tab_body(ui, id, *selected, body);
             }
             CardResponse { strip, menu, tab_double_clicked: tabs_out.double_clicked, tabs: tabs_out.tabs, chevron: tabs_out.chevron }
         })
@@ -144,11 +151,32 @@ fn pro_panel(
             .inner_margin(egui::Margin { left: 8, right: 8, top: if compact_body { 2 } else { 8 }, bottom: 8 })
             .show(ui, |ui| {
                 ui.set_width(width - 16.0);
-                body(ui, *selected);
+                panel_tab_body(ui, id, *selected, body);
             });
     }
     ui.add_space(2.0);
     CardResponse { strip: strip_resp, menu: mresp, tab_double_clicked: tabs_out.double_clicked, tabs: tabs_out.tabs, chevron: tabs_out.chevron }
+}
+
+fn panel_tab_body(ui: &mut Ui, panel: &str, tab: usize, body: impl FnOnce(&mut Ui, usize)) {
+    const DURATION: f64 = 0.14;
+    let now = ui.input(|input| input.time);
+    let key = ui.id().with(("panel-tab-motion", panel));
+    let started = ui.ctx().data_mut(|data| {
+        let saved = data.get_temp_mut_or::<(usize, f64)>(key, (tab, now - DURATION));
+        if saved.0 != tab {
+            *saved = (tab, now);
+        }
+        saved.1
+    });
+    let progress = ((now - started) / DURATION).clamp(0.0, 1.0) as f32;
+    let original = ui.opacity();
+    if progress < 1.0 {
+        ui.multiply_opacity(0.82 + 0.18 * egui::emath::easing::quadratic_out(progress));
+        ui.ctx().request_repaint();
+    }
+    body(ui, tab);
+    ui.set_opacity(original);
 }
 
 pub fn pill_tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
@@ -157,6 +185,11 @@ pub fn pill_tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(tl!(label).to_owned(), font, t.text);
     let size = vec2(galley.size().x + 20.0, 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if t.kind.is_studio() {
+        let tint = crate::icons::studio_control_chrome(ui, rect, &t, &resp, selected, t.text_dim);
+        ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, tint);
+        return resp;
+    }
     if selected {
         surface(ui, rect, t.hover, true);
         if !t.bevel {
@@ -173,7 +206,34 @@ pub fn pill_tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// Monospace numeric field with a dimmed unit suffix, Photoshop style. Drag to scrub.
 pub fn value_field(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, width: f32) -> Response {
     let format = NumberFormat::for_range(&range);
-    value_field_formatted(ui, value, range, suffix, width, format)
+    value_field_formatted(ui, value, range, suffix, width, format, None)
+}
+
+/// A compact percentage field with a separate button for its live slider.
+/// Pass percentage points (for example, 50.0 for 50%).
+pub(crate) fn percentage_field(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32, label: &str) -> Response {
+    let format = NumberFormat::for_range(&range);
+    value_field_formatted(ui, value, range, "%", width, format, Some(ValuePopup::Slider(label)))
+}
+
+/// A numeric field with an independent dropdown of commonly used values.
+pub(crate) fn value_field_with_presets(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+    width: f32,
+    label: &str,
+    presets: &[f32],
+) -> Response {
+    let format = NumberFormat::for_range(&range);
+    value_field_formatted(ui, value, range, suffix, width, format, Some(ValuePopup::Presets { label, suffix, presets }))
+}
+
+#[derive(Clone, Copy)]
+enum ValuePopup<'a> {
+    Slider(&'a str),
+    Presets { label: &'a str, suffix: &'a str, presets: &'a [f32] },
 }
 
 #[derive(Clone, Copy)]
@@ -198,12 +258,25 @@ impl NumberFormat {
     }
 }
 
-fn value_field_formatted(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, width: f32, format: NumberFormat) -> Response {
+fn value_field_formatted(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+    width: f32,
+    format: NumberFormat,
+    popup: Option<ValuePopup<'_>>,
+) -> Response {
+    const TRIGGER_WIDTH: f32 = 16.0;
     let t = Tokens::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     surface(ui, rect, t.field, false);
-    let suffix_w = if suffix.is_empty() { 0.0 } else { 16.0 };
-    let field = Rect::from_min_max(rect.min + vec2(4.0, 2.0), rect.max - vec2(4.0 + suffix_w, 2.0));
+    let percentage = suffix == "%";
+    let separate_unit = !percentage && !suffix.is_empty();
+    let trigger_width = if popup.is_some() { TRIGGER_WIDTH } else { 0.0 };
+    let end_space = trigger_width + if separate_unit { TRIGGER_WIDTH } else { 0.0 };
+    let pad = if percentage { 2.0 } else { 4.0 };
+    let field = Rect::from_min_max(rect.min + vec2(pad, 2.0), rect.max - vec2(pad + end_space, 2.0));
     // new_child (not scope_builder): a scope would move the parent cursor back to the child rect.
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field));
     // Numeric fields below a scrolled panel's clip must not appear as focusable controls
@@ -211,7 +284,7 @@ fn value_field_formatted(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInc
     if !ui.is_rect_visible(rect) {
         child.set_invisible();
     }
-    let resp = {
+    let mut resp = {
         let ui = &mut child;
         {
             let visuals = ui.visuals_mut();
@@ -227,40 +300,131 @@ fn value_field_formatted(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInc
             visuals.selection.stroke.width = 0.0;
             visuals.text_edit_bg_color = Some(Color32::TRANSPARENT);
             ui.style_mut().override_font_id = Some(theme::mono(12.0));
+            if percentage {
+                ui.spacing_mut().button_padding.x = 0.0;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let layout = egui::Layout::centered_and_justified(ui.layout().main_dir());
-                ui.allocate_ui_with_layout(field.size(), layout, |ui| number_edit(ui, value, range, format)).inner
+                ui.allocate_ui_with_layout(field.size(), layout, |ui| number_edit(ui, value, range.clone(), format, percentage)).inner
             })
             .inner
         }
     };
-    if resp.has_focus() || !t.bevel {
-        let border = if resp.has_focus() { t.accent } else { t.field_border };
-        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, border), StrokeKind::Inside);
+    let focused = resp.has_focus();
+    if focused || !t.bevel {
+        let border = if focused { t.accent } else { t.input_border };
+        let weight = if focused && t.kind.is_studio() { 2.0 } else { 1.0 };
+        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(weight, border), StrokeKind::Inside);
     }
-    if !suffix.is_empty() {
-        ui.painter().text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, suffix, theme::mono(11.0), t.text_faint);
+    if separate_unit {
+        ui.painter().text(pos2(rect.right() - 6.0 - trigger_width, rect.center().y), Align2::RIGHT_CENTER, suffix, theme::mono(11.0), t.text_faint);
+    }
+    if let Some(popup) = popup {
+        let trigger_rect = Rect::from_min_max(pos2(rect.right() - trigger_width, rect.top()), rect.right_bottom());
+        if value_popup(ui, rect, trigger_rect, resp.id, value, range, popup) {
+            resp.mark_changed();
+        }
     }
     resp
+}
+
+fn value_popup(
+    ui: &Ui,
+    field: Rect,
+    trigger_rect: Rect,
+    number: egui::Id,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    contents: ValuePopup<'_>,
+) -> bool {
+    if !ui.is_rect_visible(trigger_rect) {
+        return false;
+    }
+    let t = Tokens::get(ui.ctx());
+    let (label, width, id) = match contents {
+        ValuePopup::Slider(label) => (label, 148.0, "percent-trigger"),
+        ValuePopup::Presets { label, .. } => (label, field.width().max(66.0), "presets-trigger"),
+    };
+    let trigger = ui.interact(trigger_rect, number.with(id), Sense::click());
+    let name = crate::i18n::fmt(tl!("{name} options"), &[("name", label.trim_end_matches([':', '：']))]);
+    trigger.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, trigger.enabled(), &name));
+    let trigger = trigger.on_hover_text(name);
+    let popup = egui::Popup::from_toggle_button_response(&trigger)
+        .anchor(field)
+        .align(egui::RectAlign::BOTTOM_END)
+        .align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START])
+        .gap(3.0)
+        .width(width)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let open = trigger.enabled() && (popup.is_open() || trigger.clicked());
+    let hovered = crate::icons::pointer_hovered(ui, &trigger);
+    let fill_rect = trigger_rect.shrink(2.0);
+    let inner_radius = (t.radius_sm - 2.0).max(0.0);
+    if open || hovered || trigger.is_pointer_button_down_on() || trigger.has_focus() {
+        let fill = if open || trigger.is_pointer_button_down_on() { t.pressed } else { t.hover };
+        let border = if trigger.has_focus() { Stroke::new(1.5, t.accent) } else { Stroke::NONE };
+        ui.painter().rect(fill_rect, inner_radius, fill, border, StrokeKind::Inside);
+    }
+    ui.painter().vline(trigger_rect.left(), field.y_range().shrink(5.0), Stroke::new(1.0, t.separator));
+    let tint = if hovered || open { t.text } else { t.text_dim };
+    let center = trigger_rect.center();
+    ui.painter().add(egui::Shape::convex_polygon(vec![center + vec2(-3.0, -1.5), center + vec2(3.0, -1.5), center + vec2(0.0, 2.0)], tint, Stroke::NONE));
+    if !open {
+        return false;
+    }
+    let screen = ui.ctx().content_rect();
+    // The popup closes when clicked outside. A transparent layer catches that click before it can paint or select behind the popup.
+    egui::Area::new(popup.get_id().with("input-shield"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .sense(Sense::click_and_drag())
+        .fade_in(false)
+        .show(ui.ctx(), |ui| ui.set_min_size(screen.size()));
+    let shown = popup.show(|ui| match contents {
+        ValuePopup::Slider(_) => {
+            let response = slider(ui, value, range, None);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, ui.is_enabled(), label));
+            response.changed()
+        }
+        ValuePopup::Presets { suffix, presets, .. } => {
+            let before = *value;
+            // A detached panel may have substantially less room than the main window.
+            let above = field.top() - screen.top();
+            let below = screen.bottom() - field.bottom();
+            let height = (above.max(below) - 16.0).clamp(26.0, 330.0);
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for preset in presets.iter().copied().filter(|preset| range.contains(preset)) {
+                    let selected = preset == before;
+                    let text = format!("{} {suffix}", fmt_num(f64::from(preset)));
+                    if ui.selectable_label(selected, text).clicked() {
+                        *value = preset;
+                        ui.close();
+                    }
+                }
+            });
+            *value != before
+        }
+    });
+    shown.is_some_and(|response| response.inner)
 }
 
 /// The number in a [`value_field`]. A typed number applies as it's typed; arithmetic waits for
 /// Enter, Tab or click-away, because per keystroke `5/2` would land first and a caller that
 /// rounds it would cut `5/2*2` short. `changed()` means a new value, not just a keystroke.
-fn number_edit(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, format: NumberFormat) -> Response {
+fn number_edit(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, format: NumberFormat, percentage: bool) -> Response {
     let (id, ctx) = (ui.next_auto_id(), ui.ctx().clone());
     let held = id.with("arithmetic");
     let math = ui.memory(|m| m.has_focus(id)) && ui.data(|d| d.get_temp(held)).unwrap_or(false);
     ui.data_mut(|d| d.insert_temp(held, math));
     let before = *value;
+    let edit = egui::DragValue::new(value).range(range).speed(if matches!(format, NumberFormat::Standard) { 0.5 } else { 0.01 });
+    let edit = if percentage { edit.suffix("%") } else { edit };
     let mut resp = ui.add(
-        egui::DragValue::new(value)
-            .range(range)
-            .speed(if matches!(format, NumberFormat::Standard) { 0.5 } else { 0.01 })
-            .custom_formatter(move |v, _| format.display(v))
+        edit.custom_formatter(move |v, _| format.display(v))
             .update_while_editing(!math)
             // Focus is read when parsing, not above: Tab hands it on inside `ui.add`.
             .custom_parser(move |s| {
+                let s = if percentage { s.trim().strip_suffix('%').unwrap_or(s) } else { s };
                 let v = parse_num(s);
                 if ctx.memory(|m| m.has_focus(id)) && plain(s).is_none() {
                     // Still typing arithmetic: hold it, and stop applying keystrokes once it parses.
@@ -327,6 +491,8 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>
         painter.circle_filled(knob, kr, theme::palette::color(ui.ctx(), ColorSlot::SliderHandle));
         if t.pro {
             painter.circle_stroke(knob, kr, Stroke::new(1.0, Color32::from_gray(40)));
+        } else if t.kind.is_studio() {
+            painter.circle_stroke(knob, kr, Stroke::new(1.0, t.input_border));
         }
         if resp.hovered() || resp.dragged() {
             painter.circle_stroke(knob, 9.5, Stroke::new(2.0, t.accent_soft));
@@ -360,7 +526,7 @@ fn slider_row_formatted(
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(tl!(label)).color(t.text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            changed_resp = Some(value_field_formatted(ui, value, range.clone(), suffix, 74.0, format));
+            changed_resp = Some(value_field_formatted(ui, value, range.clone(), suffix, 74.0, format, None));
         });
     });
     let s = slider(ui, value, range, gradient);
@@ -536,16 +702,18 @@ fn button_impl(ui: &mut Ui, label: &str, min_width: f32, bg: Color32, fg: Color3
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
         return resp;
     }
+    let studio = t.kind.is_studio();
+    let hovered = if studio { crate::icons::pointer_hovered(ui, &resp) } else { resp.hovered() };
     let fill = if resp.is_pointer_button_down_on() {
-        bg.gamma_multiply(0.85)
-    } else if resp.hovered() {
+        if studio && !primary { t.pressed } else { bg.gamma_multiply(0.85) }
+    } else if hovered {
         if primary { bg.gamma_multiply(0.93) } else { t.hover }
     } else {
         bg
     };
     surface(ui, rect, fill, !resp.is_pointer_button_down_on());
     if !t.bevel && !primary {
-        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.input_border), StrokeKind::Inside);
     }
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     resp
@@ -991,6 +1159,79 @@ mod tests {
         h.event(button(end, false));
         h.run_steps(1);
         check_frame(&h, "scrub release");
+    }
+
+    #[test]
+    fn percentage_field_displays_one_unit_and_accepts_typed_percent() {
+        use egui::accesskit::Role;
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut h = Harness::builder().with_size(egui::vec2(300.0, 130.0)).build_ui_state(
+            |ui, value: &mut f32| {
+                super::percentage_field(ui, value, 1.0..=100.0, 62.0, "Opacity");
+            },
+            98.0,
+        );
+        h.run_steps(2);
+        assert_eq!(h.get_by_role(Role::SpinButton).value().as_deref(), Some("98%"));
+        h.get_by_role(Role::SpinButton).click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("35%".into()));
+        h.run_steps(2);
+        assert_eq!(*h.state(), 35.0);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.get_by_role(Role::SpinButton).value().as_deref(), Some("35%"));
+    }
+
+    #[test]
+    fn percentage_popup_keeps_input_in_the_popup_and_updates_during_drag() {
+        use egui::{Event, Modifiers, PointerButton, pos2, vec2};
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut h = Harness::builder().with_size(vec2(240.0, 132.0)).build_ui_state(
+            |ui, (value, outside): &mut (f32, u32)| {
+                if ui.button("Background action").clicked() {
+                    *outside += 1;
+                }
+                ui.add_space(65.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    super::percentage_field(ui, value, 1.0..=100.0, 62.0, "Opacity");
+                });
+            },
+            (98.0, 0),
+        );
+        h.run_steps(2);
+        let arrow = h.get_by_label("Opacity options").rect();
+        h.get_by_label("Opacity options").click();
+        h.run_steps(3);
+        let track = h.get_by_label("Opacity").rect();
+        assert!(track.bottom() < arrow.top(), "the popup flips above a near-bottom field");
+        assert!(track.left() >= 0.0 && track.right() <= 240.0);
+        let at = |x: f32| pos2(x, track.center().y);
+        h.drag_at(at(track.right() - 7.0));
+        h.run_steps(1);
+        h.hover_at(at(track.center().x));
+        h.run_steps(2);
+        assert!((h.state().0 - 50.5).abs() < 0.1, "value changes before release");
+        h.drop_at(at(track.left() + 7.0));
+        h.run_steps(2);
+        assert_eq!(h.state().0, 1.0);
+        assert!(h.query_by_label("Opacity").is_some(), "a drag leaves the popup open");
+
+        let point = h.get_by_label("Background action").rect().center();
+        for pressed in [true, false] {
+            h.hover_at(point);
+            h.event(Event::PointerButton { pos: point, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().1, 0, "the dismissing click must not invoke the background");
+        assert!(h.query_by_label("Opacity").is_none());
+        h.get_by_label("Opacity options").click();
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.query_by_label("Opacity").is_none());
     }
 
     #[test]

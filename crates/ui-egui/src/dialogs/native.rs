@@ -197,11 +197,16 @@ fn builder(ctx: &egui::Context, dialog: &Dialog, title: &str, first: bool) -> eg
         // The Windows non-client caption repaints on activation independently of egui.
         // Use the same frameless owned surface as other floating Windows UI and keep the
         // picker's existing room for fields and buttons below its in-client title.
-        window_builder(ctx, title, initial_size(ctx, dialog) + vec2(0.0, PICKER_TITLE_HEIGHT), first)
-            .with_min_inner_size(picker_min_size())
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_has_shadow(false)
+        let mut window = window_builder(ctx, title, initial_size(ctx, dialog) + vec2(0.0, PICKER_TITLE_HEIGHT), first);
+        // Keep the opaque card at its established position and size, including on small
+        // owners. The extra viewport pixels are transparent and carry only the shadow.
+        if let Some(size) = window.inner_size {
+            window = window.with_inner_size(size + egui::Vec2::splat(2.0 * super::elevation::GUTTER));
+        }
+        if let Some(position) = window.position {
+            window = window.with_position(position - egui::Vec2::splat(super::elevation::GUTTER));
+        }
+        window.with_min_inner_size(picker_min_size()).with_decorations(false).with_transparent(true).with_has_shadow(false)
     } else {
         window_builder(ctx, title, initial_size(ctx, dialog), first)
     }
@@ -212,7 +217,7 @@ fn picker_uses_client_title(dialog: &Dialog) -> bool {
 }
 
 fn picker_min_size() -> egui::Vec2 {
-    MIN_FORM_SIZE + vec2(0.0, PICKER_TITLE_HEIGHT)
+    MIN_FORM_SIZE + vec2(0.0, PICKER_TITLE_HEIGHT) + egui::Vec2::splat(2.0 * super::elevation::GUTTER)
 }
 
 /// Message-only dialogs size to translated text, including the warning icon,
@@ -410,23 +415,37 @@ pub(super) fn show(app: &mut PhotocraftApp, ctx: &egui::Context, dialog: &Dialog
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
             ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
         }
-        let title_close = client_title && picker_title(ui, &title, top);
+        let mut card = client_title.then(|| {
+            let rect = ui.max_rect().shrink(super::elevation::GUTTER);
+            ui.painter().extend(super::elevation::shadow_shapes(ui.ctx(), rect, egui::CornerRadius::ZERO));
+            let mut card = ui.new_child(egui::UiBuilder::new().id_salt("picker-card").max_rect(rect));
+            card.set_clip_rect(rect);
+            card
+        });
+        let form = card.as_mut().unwrap_or(ui);
+        let title_close = client_title && picker_title(form, &title, top);
         // Fixed footer stays reachable even when resizing or on a small / high-DPI display.
         // Reserve it first, but process its widgets after the form: Enter must commit the
         // text edit's latest value, and Apply must see changes from this same frame.
         let mut footer = egui::Panel::bottom("dialog-actions")
-            .exact_size(super::footer_height(dialog, ui.available_width()))
-            .frame(egui::Frame::central_panel(ui.style()).inner_margin(16.0))
-            .show(ui, |ui| ui.new_child(egui::UiBuilder::new().id_salt("dialog-actions-content").max_rect(ui.max_rect())))
+            .exact_size(super::footer_height(dialog, form.available_width()))
+            .frame(egui::Frame::central_panel(form.style()).inner_margin(16.0))
+            .show(form, |ui| ui.new_child(egui::UiBuilder::new().id_salt("dialog-actions-content").max_rect(ui.max_rect())))
             .inner;
-        egui::CentralPanel::default().frame(egui::Frame::central_panel(ui.style()).inner_margin(16.0)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::central_panel(form.style()).inner_margin(16.0)).show(form, |ui| {
             ui.add_enabled_ui(top, |ui| {
                 form_body(ui, app, dialog, &mut fields);
             });
         });
         let (mut outcome, apply_requested) = footer.add_enabled_ui(top, |ui| super::buttons(app, ui, dialog, &fields)).inner;
         if client_title && top {
-            crate::titlebar::resize_zones_for_frame(ui, &mut app.services.contact_screen_pos, &mut app.services.screen_cursor_pos, 0.0, picker_min_size());
+            crate::titlebar::resize_zones_for_frame(
+                ui,
+                &mut app.services.contact_screen_pos,
+                &mut app.services.screen_cursor_pos,
+                super::elevation::GUTTER,
+                picker_min_size(),
+            );
         }
         if top
             && (title_close
@@ -758,16 +777,26 @@ mod shared_picker_geometry_v74 {
         let dialog = app.ui.dialogs.last().unwrap().clone();
         assert_eq!(native_dialog_viewport(&app), Some(viewport(id)));
         let ctx = egui::Context::default();
+        let owner = egui::Rect::from_min_size(egui::pos2(50.0, 50.0), vec2(1400.0, 900.0));
         let mut input = egui::RawInput::default();
-        input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(egui::Rect::from_min_size(egui::pos2(50.0, 50.0), vec2(1400.0, 900.0)));
+        input.viewports.get_mut(&ViewportId::ROOT).unwrap().inner_rect = Some(owner);
         let mut output = ctx.run_ui(input, |ui| {
             let first = builder(ui.ctx(), &dialog, "Color Picker", true);
             let title_height = if cfg!(target_os = "windows") { PICKER_TITLE_HEIGHT } else { 0.0 };
-            assert_eq!(first.inner_size, Some(vec2(560.0, 368.0 + title_height) + form_scrollbar_gutter(ui.ctx(), &dialog)));
+            let gutter = if cfg!(target_os = "windows") { super::super::elevation::GUTTER } else { 0.0 };
+            let expected = vec2(560.0, 368.0 + title_height) + form_scrollbar_gutter(ui.ctx(), &dialog);
+            let native = egui::Rect::from_min_size(first.position.unwrap(), first.inner_size.unwrap());
+            let visible = native.shrink(gutter);
+            assert_eq!(visible.size(), expected, "the shadow must not take space from the form");
+            assert_eq!(visible.center(), owner.center(), "the opaque card must remain centred");
             assert_eq!(first.resizable, Some(true));
             assert_eq!(first.window_level, Some(egui::WindowLevel::Normal));
             assert_eq!(first.decorations, cfg!(target_os = "windows").then_some(false));
             assert_eq!(first.transparent, cfg!(target_os = "windows").then_some(true));
+            if cfg!(target_os = "windows") {
+                assert_eq!(first.has_shadow, Some(false), "the original non-client frame remains suppressed");
+                assert_eq!(first.min_inner_size, Some(MIN_FORM_SIZE + vec2(2.0 * gutter, title_height + 2.0 * gutter)));
+            }
             let moved = builder(ui.ctx(), &dialog, "Color Picker", false);
             assert!(moved.inner_size.is_none() && moved.position.is_none(), "follow-up paints must not reset the OS-owned size/position");
         });

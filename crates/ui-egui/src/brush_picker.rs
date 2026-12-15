@@ -78,6 +78,9 @@ fn clear_menu(ctx: &egui::Context) {
     if let Some(id) = menu {
         egui::Popup::close_id(ctx, id);
     }
+    // This is the native picker's session boundary. A reused viewport must
+    // start without pictures of menus from the preceding session.
+    egui::Popup::discard_menu_transitions(ctx);
 }
 
 /// Run what the picker asked for.

@@ -57,6 +57,7 @@ mod layer_reorder_cmds;
 pub mod layer_style;
 pub mod lens_cmds;
 pub mod magnetic_cmds;
+mod mask_copy_cmds;
 pub mod mask_view_cmds;
 mod migrate_cmds;
 pub mod mode_cmds;
@@ -460,6 +461,14 @@ impl Session {
 
     /// The command's own precondition for a call with `params` (their target filled in).
     fn precondition(&self, spec: &commands::CommandSpec, params: &Value) -> std::result::Result<(), String> {
+        // A Layers context menu can toggle a non-primary row in a multi-selection.
+        if spec.id == "layer.layerMask.enabled"
+            && let Some(layer) = params.get("layer")
+        {
+            let id = LayerId(layer.as_u64().ok_or("expected a layer id")?);
+            self.active().and_then(|st| st.doc.layer(id)).and_then(|l| l.mask.as_ref()).ok_or("the layer has no layer mask")?;
+            return Ok(());
+        }
         channel_cmds::mask_target_enabled(self, spec.id, params).unwrap_or_else(|| (spec.enabled)(self))
     }
 

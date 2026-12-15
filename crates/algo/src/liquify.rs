@@ -119,6 +119,9 @@ pub struct LiquifyStroke {
     /// Edge feathering, 0 (hard) ..100 (soft).
     #[serde(default = "d_density")]
     pub density: f64,
+    /// Old smart-filter records omit this flag and retain their original falloff.
+    #[serde(default)]
+    pub feathered_edge: bool,
     /// Overall strength, 0..100.
     #[serde(default = "d_pressure")]
     pub pressure: f64,
@@ -135,7 +138,7 @@ pub struct LiquifyStroke {
 
 impl LiquifyStroke {
     pub fn new(tool: LiquifyTool, size: f64) -> Self {
-        LiquifyStroke { tool, size, density: d_density(), pressure: d_pressure(), rate: d_rate(), points: Vec::new(), amount: None }
+        LiquifyStroke { tool, size, density: d_density(), feathered_edge: true, pressure: d_pressure(), rate: d_rate(), points: Vec::new(), amount: None }
     }
 
     /// Validates the stroke (finite numbers, 2 or 3 per point).
@@ -384,8 +387,14 @@ impl LiquifyField {
                 if t2 >= 1.0 {
                     continue;
                 }
-                let soft = (1.0 - t2) * (1.0 - t2);
-                let fall = (1.0 - density) + density * soft;
+                let fall = if s.feathered_edge {
+                    let feather = 0.2 + 0.8 * density;
+                    let u = ((1.0 - t2.sqrt()) / feather).clamp(0.0, 1.0);
+                    u * u * (3.0 - 2.0 * u)
+                } else {
+                    let soft = (1.0 - t2) * (1.0 - t2);
+                    (1.0 - density) + density * soft
+                };
                 let idx = j * self.w + i;
                 let k_raw = strength * fall;
                 if s.tool == LiquifyTool::Freeze || s.tool == LiquifyTool::Thaw {
@@ -741,6 +750,29 @@ impl ProxyImage {
 mod tests {
     use super::*;
     use photocraft_color::{ColorMode, PixelFormat, SampleType};
+
+    #[test]
+    fn feathered_strokes_and_legacy_records_replay_distinct_edges() {
+        let mut stroke = LiquifyStroke::new(LiquifyTool::Freeze, 80.0);
+        let probe = |s: &LiquifyStroke| {
+            let mut field = LiquifyField::new(bounds(), 1.0);
+            field.dab(s, [40.5, 32.5], [0.0; 2], 1.0);
+            assert_eq!(field.freeze_at(40.5, 32.5), 1.0);
+            assert_eq!(field.freeze_at(80.5, 32.5), 0.0);
+            field.freeze_at(79.5, 32.5)
+        };
+        for density in [0.0, 50.0, 100.0] {
+            stroke.density = density;
+            assert!(probe(&stroke) < 0.045);
+        }
+        stroke.density = 50.0;
+        let mut json = serde_json::to_value(&stroke).unwrap();
+        json.as_object_mut().unwrap().remove("featheredEdge");
+        let old: LiquifyStroke = serde_json::from_value(json).unwrap();
+        assert!(!old.feathered_edge);
+        assert!((probe(&old) - 0.501219).abs() < 0.00001);
+        assert!(probe(&stroke) < 0.006);
+    }
 
     fn sample(st: SampleType) -> Surface {
         let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, st, true));

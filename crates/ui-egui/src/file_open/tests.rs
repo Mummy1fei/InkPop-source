@@ -370,7 +370,10 @@ fn app_with_canvas() -> PhotocraftApp {
     app.open_bytes("canvas.psd", b"x").unwrap();
     // These legacy history/transform tests explicitly exercise smart-object placement.
     // v89's GUI default is pixels; both modes have separate focused coverage.
-    app.session.prefs.edit(|p| p.general.always_create_smart_objects_when_placing = true);
+    app.session.prefs.edit(|p| {
+        p.general.always_create_smart_objects_when_placing = true;
+        p.general.transform_after_placing = true;
+    });
     app.drop_canvas_rect = Some(egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(700.0, 550.0)));
     app
 }
@@ -520,7 +523,8 @@ fn drag_and_drop_in_the_running_app() {
     assert_eq!(names.len(), 3);
     assert_eq!(names[0], "photo.png", "{names:?}");
     assert_eq!(h.state().session.active_index(), Some(0));
-    // Dropped on the canvas: placed into the active document, in Free Transform.
+    // Opt into the interactive placement workflow to verify Escape rolls it back.
+    h.state_mut().session.prefs.edit(|p| p.general.transform_after_placing = true);
     let layers = h.state().session.active().unwrap().doc.layers.len();
     pointer.set(h.state().drop_canvas_rect.expect("the canvas is shown").center());
     h.input_mut().dropped_files.push(dropped(file, Err("read from the path".into())));

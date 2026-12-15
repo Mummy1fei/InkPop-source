@@ -369,6 +369,13 @@ impl<'a> Button<'a> {
 
         let mut prepared = layout.min_size(min_size).allocate(ui);
 
+        if let Some(rows) = &ui.menu_motion
+            && has_frame_margin && fill.is_none() && stroke.is_none()
+            && selected != Some(true) && text.is_some()
+        {
+            rows.lock().paint(ui, &prepared.response, &mut prepared.sized.frame, selected.is_some(), false);
+        }
+
         // Get AtomLayoutResponse, empty if not visible
         let response = if ui.is_rect_visible(prepared.response.rect) {
             if image_tint_follows_text_color {

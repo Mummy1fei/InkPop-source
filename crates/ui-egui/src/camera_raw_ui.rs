@@ -1,5 +1,5 @@
 //! Filter › Camera Raw Filter…: a large dialog like Adobe Camera Raw's (preview on the left,
-//! edit panels on the right: Light, Color, Effects, Curve, Color Mixer, Color Grading, Detail).
+//! edit panels on the right, including Optics and Lens Blur).
 //!
 //! The preview runs [`photocraft_algo::camera_raw::develop`] on a CPU proxy of the layer
 //! (at least fit-view display resolution within a bounded allocation; `pixel_scale` keeps pixel radii true to the full image), recomputed when a
@@ -26,10 +26,16 @@ use crate::widgets;
 
 #[path = "camera_raw_color_ui.rs"]
 mod color_spaces;
+#[path = "camera_raw_film_ui.rs"]
+mod film;
+#[path = "camera_raw_film_thumbs_ui.rs"]
+mod film_thumbnails;
 #[path = "camera_raw_frame_ui.rs"]
 mod frame;
 #[path = "camera_raw_history_ui.rs"]
 mod history;
+#[path = "camera_raw_lens_ui.rs"]
+mod lens;
 #[path = "camera_raw_live_ui.rs"]
 mod live;
 #[path = "camera_raw_local_cache_ui.rs"]
@@ -42,6 +48,9 @@ mod masks;
 mod presets;
 #[path = "camera_raw_recognition_ui.rs"]
 mod recognition;
+#[path = "camera_raw_sections_ui.rs"]
+mod sections;
+use sections::{section, subheading};
 #[path = "camera_raw_tabs_ui.rs"]
 mod tabs;
 
@@ -140,6 +149,48 @@ fn proxy_bin_start(bin: usize, source: usize, bins: usize) -> usize {
     (bin as u64 * source as u64).div_ceil(bins.max(1) as u64) as usize
 }
 
+/// Consecutive spans between ceil(i * source / bins) boundaries. Carrying the
+/// remainder preserves the exact integer bins without a lookup table or division per pixel.
+fn proxy_row_bins(row: &[[f32; 4]], source: usize, bins: usize) -> impl Iterator<Item = &[[f32; 4]]> {
+    let divisor = bins.max(1);
+    let (whole, step) = (source / divisor, source % divisor);
+    let mut carry = divisor - 1;
+    let mut remaining = row;
+    (0..bins).map(move |_| {
+        carry += step;
+        let count = if carry >= divisor {
+            carry -= divisor;
+            whole + 1
+        } else {
+            whole
+        };
+        let (group, rest) = remaining.split_at(count.min(remaining.len()));
+        remaining = rest;
+        group
+    })
+}
+
+fn add_proxy_row(acc: &mut [[f32; 5]], row: &[[f32; 4]]) {
+    if acc.len() == row.len() {
+        for (a, q) in acc.iter_mut().zip(row) {
+            for c in 0..4 {
+                a[c] += q[c];
+            }
+            a[4] += 1.0;
+        }
+        return;
+    }
+    let bins = proxy_row_bins(row, row.len(), acc.len());
+    for (a, pixels) in acc.iter_mut().zip(bins) {
+        for q in pixels {
+            for c in 0..4 {
+                a[c] += q[c];
+            }
+            a[4] += 1.0;
+        }
+    }
+}
+
 struct ProxyFrame {
     revision: u64,
     params: CameraRaw,
@@ -180,6 +231,8 @@ pub struct CameraRawDialog {
     curve_channel: CurveChannel,
     curve_rect: Option<ERect>,
     curve_visible_rect: Option<ERect>,
+    picking_lens_focus: bool,
+    lens_geometry: lens::Geometry,
     /// Proxy pixels (straight RGBA) and size.
     pub(crate) proxy: std::sync::Arc<[[f32; 4]]>,
     pub(crate) selection: Option<std::sync::Arc<[f32]>>,
@@ -222,6 +275,9 @@ pub struct CameraRawDialog {
     masks: masks::State,
     presets: presets::State,
     lut_message: Option<String>,
+    film_geometry: film::Geometry,
+    film_previews: film_thumbnails::Cache,
+    film_catalog: film::Catalog,
     source_profile: Result<String, String>,
     color_geometry: color_spaces::Geometry,
     output_options: color_spaces::OutputOptions,
@@ -242,28 +298,31 @@ impl CameraRawDialog {
     }
     fn bind_color_source(&self, params: &mut CameraRaw, force: bool) -> Result<(), String> {
         use photocraft_algo::camera_raw_color::RgbSpace;
-        if params.color_spaces.working == RgbSpace::Document {
+        if params.color_spaces.working == RgbSpace::Document && !params.film_simulation_active() {
             if force {
                 params.color_spaces.source_profile.clear();
             }
         } else if force || params.color_spaces.source_profile.is_empty() {
             params.color_spaces.source_profile = self.source_profile.as_ref().map_err(Clone::clone)?.clone();
         }
-        params.color_spaces.validate_depth(self.float).map_err(color_spaces::localize_error)
+        params.color_spaces.validate_depth(self.float).map_err(color_spaces::localize_error)?;
+        params.validate_film_depth(self.float)
     }
 
     fn prepare_color_source(&mut self) -> Result<(), String> {
         use photocraft_algo::camera_raw_color::RgbSpace;
         let force = matches!(self.target, Target::NewFilter);
+        let film_active = self.params.film_simulation_active();
         let spaces = &mut self.params.color_spaces;
-        if spaces.working == RgbSpace::Document {
+        if spaces.working == RgbSpace::Document && !film_active {
             if force {
                 spaces.source_profile.clear();
             }
         } else if force || spaces.source_profile.is_empty() {
             spaces.source_profile = self.source_profile.as_ref().map_err(Clone::clone)?.clone();
         }
-        spaces.validate_depth(self.float).map_err(color_spaces::localize_error)
+        spaces.validate_depth(self.float).map_err(color_spaces::localize_error)?;
+        self.params.validate_film_depth(self.float)
     }
     fn select_tab(&mut self, tab: tabs::Tab) {
         if self.active_tab != tab {
@@ -271,6 +330,7 @@ impl CameraRawDialog {
             self.active_tab = tab;
             self.curve_rect = None;
             self.curve_visible_rect = None;
+            self.picking_lens_focus = false;
         }
     }
 
@@ -335,6 +395,9 @@ impl CameraRawDialog {
         result["curveChannel"] = json!(self.curve_channel);
         result["curveRect"] = json!(self.curve_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]));
         result["curveVisibleRect"] = json!(self.curve_visible_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]));
+        result["pickingLensFocus"] = json!(self.picking_lens_focus);
+        result["lensControls"] = self.lens_geometry.describe();
+        result["filmControls"] = self.film_geometry.describe();
         result["hoverSample"] = json!(self.hover_sample(view.vectorscope));
         result["vectorscopeRect"] = json!(self.scope.vectorscope_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]));
         result["scopeRect"] = json!(self.scope.rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]));
@@ -384,7 +447,9 @@ impl CameraRawDialog {
         self.global_stage = frame.global_stage;
         self.global_cache_hit = frame.global_cache_hit;
         self.proxy_reduced = frame.live.is_some();
-        if let Some((source, processed)) = frame.live {
+        if frame.params.has_optical_resampling() {
+            self.detail.clear_interactive_proxy();
+        } else if let Some((source, processed)) = frame.live {
             self.detail.set_interactive_proxy(frame.revision, source.width, source.height, source.pixels, processed);
         } else {
             self.detail.set_interactive_proxy(
@@ -725,22 +790,17 @@ fn open_pixels(
     let mut proxy = vec![[0.0f32; 4]; pw * ph];
     let mut recognition_source = recognition::Builder::new(w, h);
     let mut row = vec![[0.0f32; 4]; w];
+    let mut acc = vec![[0.0f32; 5]; pw];
     for py in 0..ph {
         // Average complete source bins at the requested display size. Integer k×k
         // steps can jump from 2.7 MP to 6 MP for a small DPI change; variable bins
         // cover the screen accurately without that memory/processing jump.
-        let mut acc = vec![[0.0f32; 5]; pw];
+        acc.fill([0.0; 5]);
         for sy in proxy_bin_start(py, h, ph)..proxy_bin_start(py + 1, h, ph) {
             let y = area.y0 + sy as i32;
             surf.read_rgba_into(Rect::new(area.x0, y, area.x1, y + 1), &mut row);
             recognition_source.add_row(&row, sy);
-            for (x, q) in row.iter().enumerate() {
-                let a = &mut acc[(x as u64 * pw as u64 / w as u64) as usize];
-                for c in 0..4 {
-                    a[c] += q[c];
-                }
-                a[4] += 1.0;
-            }
+            add_proxy_row(&mut acc, &row);
         }
         for (x, a) in acc.iter().enumerate() {
             proxy[py * pw + x] = [a[0] / a[4], a[1] / a[4], a[2] / a[4], a[3] / a[4]];
@@ -841,6 +901,8 @@ fn open_pixels(
         curve_channel: Default::default(),
         curve_rect: None,
         curve_visible_rect: None,
+        picking_lens_focus: false,
+        lens_geometry: Default::default(),
         render_ms: 0.0,
         proxy_pending: None,
         proxy_requested: false,
@@ -855,6 +917,9 @@ fn open_pixels(
         masks: Default::default(),
         presets: Default::default(),
         lut_message: None,
+        film_geometry: Default::default(),
+        film_previews: Default::default(),
+        film_catalog: film::Catalog::load(&app.session),
         source_profile,
         color_geometry: Default::default(),
         output_options,
@@ -910,7 +975,7 @@ pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Val
             "set" | "scope" | "view" | "preset" | "maskEditor" | "lut" => {}
             "tab" => {
                 if serde_json::from_value::<tabs::Tab>(value.clone()).is_err() {
-                    return Some(Err("Camera Raw tab must be edit, presets, masks, colorSpaces or colorLookup".into()));
+                    return Some(Err("Camera Raw tab must be edit, presets, masks, colorSpaces, colorLookup or filmSimulation".into()));
                 }
             }
             "curveChannel" => {
@@ -1067,7 +1132,7 @@ fn menu_update(app: &mut PhotocraftApp, ctx: &egui::Context, ui: &Value) -> Opti
     let next_tab = ui.get("tab").map(|value| serde_json::from_value::<tabs::Tab>(value.clone())).transpose();
     let next_tab = match next_tab {
         Ok(tab) => tab,
-        Err(_) => return Some(Err("Camera Raw tab must be edit, presets, masks, colorSpaces or colorLookup".into())),
+        Err(_) => return Some(Err("Camera Raw tab must be edit, presets, masks, colorSpaces, colorLookup or filmSimulation".into())),
     };
     let next_channel = match ui.get("curveChannel") {
         Some(value) => match serde_json::from_value::<CurveChannel>(value.clone()) {
@@ -1273,6 +1338,18 @@ fn row(ui: &mut egui::Ui, dirty: &mut bool, label: &str, v: &mut f32, range: std
 
 fn slider(ui: &mut egui::Ui, dirty: &mut bool, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, grad: Option<&[Color32]>) -> egui::Response {
     let reset = 0.0f32.clamp(*range.start(), *range.end());
+    slider_with_reset(ui, dirty, label, v, range, grad, reset)
+}
+
+fn slider_with_reset(
+    ui: &mut egui::Ui,
+    dirty: &mut bool,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    grad: Option<&[Color32]>,
+    reset: f32,
+) -> egui::Response {
     let r = widgets::slider_row(ui, crate::i18n::tr_ctx(crate::i18n::current(), "cameraRaw", label), v, range, "", grad);
     if r.changed() {
         *dirty = true;
@@ -1290,25 +1367,6 @@ fn tone_row(ui: &mut egui::Ui, dirty: &mut bool, alt: &mut Option<ToneZone>, zon
     if r.dragged() && ui.input(|i| i.modifiers.alt) {
         *alt = Some(zone);
     }
-}
-
-fn section(ui: &mut egui::Ui, title: &str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
-    // Use the same theme border as editable fields: the former header-only layout
-    // had no visible boundary at all, especially against a custom light dock.
-    let tokens = Tokens::get(ui.ctx());
-    let start = ui.next_widget_position();
-    ui.painter().line_segment([start, start + vec2(ui.available_width(), 0.0)], Stroke::new(1.0, tokens.field_border));
-    ui.add_space(5.0);
-    egui::CollapsingHeader::new(egui::RichText::new(crate::i18n::tr_ctx(crate::i18n::current(), "cameraRaw", title)).font(FontId::proportional(13.0)))
-        .id_salt(("camera-raw-section", title))
-        .default_open(open)
-        .show(ui, body);
-}
-
-fn subheading(ui: &mut egui::Ui, title: &str) {
-    let tokens = Tokens::get(ui.ctx());
-    ui.add_space(3.0);
-    ui.label(egui::RichText::new(title).font(crate::theme::semibold(13.0)).color(tokens.text));
 }
 
 /// The active band is dialog state; choosing it never changes the filter or preview.
@@ -1604,23 +1662,32 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 && d.masks.selection_visible(&d.params.local_adjustments)
                 && !before
                 && !ctx.input(|i| i.key_down(egui::Key::Space));
+            let focus_picking = d.picking_lens_focus && d.params.lens_blur_enabled && !ctx.input(|i| i.key_down(egui::Key::Space));
             let (r, response, panning, zoom_box) = if mask_editing {
                 let r = navigation.image_rect(pane, size);
                 let response = preview.interact(pane, preview.id().with("raw-mask-input"), Sense::click_and_drag());
                 (r, response, false, None)
+            } else if focus_picking {
+                let r = navigation.image_rect(pane, size);
+                (r, preview.interact(pane, preview.id().with("raw-focus-hover"), Sense::hover()), false, None)
             } else {
                 super::camera_raw_preview_ui::interact(&mut preview, navigation, pane, size, &mut scope.sampler_tool)
             };
             let tex = if before { d.before_tex.as_ref() } else { d.tex.as_ref() };
             if let Some(tex) = tex {
                 widgets::checker(preview.painter(), r.intersect(pane), 8.0);
-                preview.painter().image(tex.id(), r, ERect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let proxy = preview.painter().image(tex.id(), r, ERect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 let detail_needed = r.width() * ctx.pixels_per_point() > d.pw as f32 || r.height() * ctx.pixels_per_point() > d.ph as f32;
                 if detail_needed {
                     // At Fit even finite-support detail can cover the full 24 MP source.
                     // Reserve interaction for the bounded proxy instead of competing with it.
                     let allowed = before || d.detail_allowed(ctx);
-                    d.detail.paint(&preview, r, d.requested_revision, before, &d.params, allowed);
+                    let painted = d.detail.paint(&preview, r, d.requested_revision, before, &d.params, allowed);
+                    if painted && d.detail.ready && d.params.has_spatial_optics() {
+                        // The exact crop covers this pane. Compositing it over the
+                        // approximation would apply its alpha twice.
+                        preview.painter().set(proxy, egui::Shape::Noop);
+                    }
                 } else {
                     d.detail.clear_display();
                 }
@@ -1633,6 +1700,9 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 }
                 if !mask_editing && (panes.len() == 1 || !before) {
                     super::camera_raw_scope_ui::preview(&mut preview, d, scope, r, &response, panning);
+                }
+                if focus_picking && !before {
+                    d.dirty |= lens::pick(&mut preview, r, &mut d.params, &mut d.picking_lens_focus);
                 }
                 if !before && d.active_tab == tabs::Tab::Masks {
                     d.dirty |= masks::preview(
@@ -1687,8 +1757,12 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         super::camera_raw_scope_ui::header(&mut props, d, scope);
         d.scope.alt_tone = None;
         let mut dirty = false;
+        let picking_before = d.picking_lens_focus;
         d.color_geometry = Default::default();
-        egui::ScrollArea::vertical().id_salt(("camera-raw-props", d.active_tab)).show_palette(&mut props, |ui| {
+        d.lens_geometry = Default::default();
+        d.film_geometry = Default::default();
+        let scroll = if d.active_tab == tabs::Tab::FilmSimulation { egui::ScrollArea::neither() } else { egui::ScrollArea::vertical() };
+        scroll.id_salt(("camera-raw-props", d.active_tab)).show_palette(&mut props, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             match d.active_tab {
                 tabs::Tab::Presets => {
@@ -1707,6 +1781,12 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 tabs::Tab::ColorLookup => {
                     widgets::section_label(ui, tl!("Color Lookup (LUT)"));
                     import_lut = lut::panel(ui, &mut d.params.color_lookup, &mut dirty, d.lut_message.as_deref());
+                    return;
+                }
+                tabs::Tab::FilmSimulation => {
+                    let mut thumbs = d.film_previews.frame(&d.proxy, d.pw, d.ph, Some(&d.scope_transform));
+                    film::panel(ui, &mut d.params, &mut dirty, &mut d.film_catalog, &mut d.film_geometry, &mut thumbs);
+                    d.film_catalog.save_if_changed(&mut app.session);
                     return;
                 }
                 tabs::Tab::Edit => {}
@@ -1793,7 +1873,11 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 row(ui, &mut dirty, "Color", &mut p.noise_color, 0.0..=100.0, None);
                 row(ui, &mut dirty, "Color Detail", &mut p.noise_color_detail, 0.0..=100.0, None);
             });
+            lens::panels(ui, p, &mut dirty, &mut d.picking_lens_focus, &mut d.lens_geometry);
         });
+        if !picking_before && d.picking_lens_focus && navigation.comparison == crate::state::CameraRawComparison::Single {
+            d.show_before = false;
+        }
         super::camera_raw_scope_ui::floating(ctx, d, scope, right);
         super::camera_raw_scope_ui::shortcuts(ctx, scope);
         d.dirty |= dirty;
@@ -1862,7 +1946,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     if let Some(d) = app.camera_raw.as_mut() {
         super::camera_raw_compare_ui::keys(ctx, &mut app.ui.camera_raw_preview, &mut d.show_before);
     }
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.camera_raw.as_mut().is_some_and(|d| std::mem::take(&mut d.picking_lens_focus)) {
         action = Some(DialogAction::Cancel);
     }
     if let Some(action) = action {
@@ -2127,6 +2211,26 @@ mod tests {
         }
         assert!(!d.proxy_reduced, "identity needs no heavy develop and should stay sharp immediately");
         assert_eq!(d.processed, d.proxy);
+    }
+
+    #[test]
+    fn proxy_accumulation_matches_per_pixel_division_v141() {
+        for (w, pw) in [(1, 1), (19, 19), (97, 33), (513, 1), (6000, 1381), (1_048_576, 4095)] {
+            let mut expected = vec![[0.0f32; 5]; pw];
+            let mut actual = expected.clone();
+            for y in 0..2 {
+                let row = (0..w).map(|x| [((x + y) % 49) as f32 / 17.0, -0.2, 1.1, (x % 3) as f32 * 0.5]).collect::<Vec<_>>();
+                for (x, q) in row.iter().enumerate() {
+                    let a = &mut expected[(x as u64 * pw as u64 / w as u64) as usize];
+                    for c in 0..4 {
+                        a[c] += q[c];
+                    }
+                    a[4] += 1.0;
+                }
+                add_proxy_row(&mut actual, &row);
+            }
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

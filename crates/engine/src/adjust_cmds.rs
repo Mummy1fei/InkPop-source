@@ -319,15 +319,13 @@ fn hdr_toning(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // Like Photoshop, HDR Toning flattens the image first (one history step).
     s.edit("HDR Toning", |doc, active| {
-        let buf = photocraft_compose::flatten(doc).over_background([1.0, 1.0, 1.0]);
+        let mut buf = photocraft_compose::flatten(doc).into_over_background([1.0, 1.0, 1.0]);
         let (w, hgt) = (buf.rect.width() as usize, buf.rect.height() as usize);
-        let mut px = buf.px;
-        tone::hdr_toning(&mut px, w, hgt, &h);
+        tone::hdr_toning(&mut buf.px, w, hgt, &h);
         let fmt = doc.pixel_format();
-        let data: Vec<f32> = px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
         let mut bg = Layer::raster("Background", fmt);
         bg.locks.transparency = true;
-        crate::pixels_mut(&mut bg)?.write_region(doc.bounds(), &data);
+        *crate::pixels_mut(&mut bg)? = buf.to_surface(fmt, buf.rect);
         *active = Some(bg.id);
         doc.layers = vec![bg];
         doc.selection = None;

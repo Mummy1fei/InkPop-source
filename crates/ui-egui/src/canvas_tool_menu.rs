@@ -449,11 +449,12 @@ pub fn show(app: &mut PhotocraftApp, ctx: &Context) {
     let screen = ctx.content_rect();
     let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(210.0, 140.0), |r| r.size());
     let pos = egui::pos2(menu.pos[0].min(screen.right() - size.x).max(screen.left()), menu.pos[1].min(screen.bottom() - size.y).max(screen.top()));
-    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+        egui::Popup::animate_menu_area(ui);
         egui::Frame::menu(ui.style())
             .show(ui, |ui| {
                 ui.set_width(ROW_WIDTH);
-                crate::widgets::menu_scroll(ui, |ui| menu_contents(app, ui, &menu, ROW_WIDTH))
+                crate::widgets::menu_scroll(ui, |ui| egui::menu_motion_scope(ui, id, |ui| menu_contents(app, ui, &menu, ROW_WIDTH)))
             })
             .inner
     });

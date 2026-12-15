@@ -839,6 +839,7 @@
 	Clear Samples	Proben löschen
 	Click sets foreground · right-click sets background	Klick setzt Vordergrund · Rechtsklick setzt Hintergrund
 	Click the first point or press {key} to close · Esc cancels	Klicke auf den ersten Punkt oder drücke {key} zum Schließen · Esc bricht ab
+	Tap {key} to close · Esc cancels	Mit kurzem Druck auf {key} schließen · Esc bricht ab
 	Click to add a point · drag off or {key}-click or Delete to remove	Klicken fügt einen Punkt hinzu · Wegziehen, {key}-Klick oder Entfernen löscht ihn
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Klicken wendet an, {key}-Klick löscht Überschreibungen, Doppelklick öffnet die Stiloptionen
 	Click to edit the gradient	Klicke, um den Verlauf zu bearbeiten
@@ -1708,6 +1709,7 @@
 	Allow scripts to connect	Skriptverbindungen erlauben
 	Always	Immer
 	Always create smart objects when placing	Beim Platzieren immer Smart-Objekte erstellen
+	Enter Free Transform after placing	Nach dem Platzieren „Frei transformieren“ aktivieren
 	Animated zoom	Animierter Zoom
 	Apply auto tone	Automatische Tonwertkorrektur anwenden
 	Ask	Nachfragen
@@ -2559,3 +2561,66 @@
 	Drag the center to move, the edge to resize, or just outside to rotate.	Zum Verschieben die Mitte ziehen, für die Größe den Rand und zum Drehen knapp außerhalb des Rands ziehen.
 	Drag in the direction of the gradient.	In Verlaufsrichtung ziehen.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Zum Anpassen einen Endpunkt ziehen, zum Verschieben die Mitte.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Ordner für Ebenen-PNGs auswählen
+	Layer PNG folder export is unavailable on this platform	Der Ordnerexport mehrerer Ebenen als PNG ist auf dieser Plattform nicht verfügbar
+	The document selected for PNG export is no longer active	Das für den PNG-Export ausgewählte Dokument ist nicht mehr aktiv
+	Exported {exported} layers as PNG	{exported} Ebenen als PNG exportiert
+	Exported {exported} of {requested} layers as PNG	{exported} von {requested} Ebenen als PNG exportiert
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Optik
+cameraRaw	Distortion	Verzeichnung
+cameraRaw	Chromatic Aberration	Chromatische Aberration
+cameraRaw	Lens Blur	Objektivunschärfe
+cameraRaw	Blur Amount	Weichzeichnungsstärke
+cameraRaw	Bokeh Shape	Bokeh-Form
+cameraRaw	Circle	Kreis
+cameraRaw	Hexagon	Sechseck
+cameraRaw	Octagon	Achteck
+cameraRaw	Bokeh Boost	Bokeh-Verstärkung
+cameraRaw	Focus Range	Fokusbereich
+cameraRaw	Pick Focus Point	Fokuspunkt wählen
+cameraRaw	Click the image to set focus.	Zum Festlegen des Fokus ins Bild klicken.
+cameraRaw	Focus X	Fokus X
+cameraRaw	Focus Y	Fokus Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	Die radiale Skalierung der Farbkanäle erzeugt Farbsäume. Positive Werte vergrößern Rot und verkleinern Blau. Negative Werte kehren den Effekt um.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Positive Werte vergrößern die Bildmitte und negative Werte verkleinern sie. Die Bildränder bleiben fest.
+cameraRaw	Film Simulation	Filmsimulation
+cameraRaw	Fotufilm color and tone profiles	Farb- und Tonwertprofile von Fotufilm
+cameraRaw	Color Negative	Farbnegativfilm
+cameraRaw	Color Reversal	Farbumkehrfilm
+cameraRaw	Black and White	Schwarzweißfilm
+cameraRaw	Motion Picture	Kinofilm
+cameraRaw	Instant Film	Sofortbildfilm
+cameraRaw	Infrared Film	Infrarotfilm
+cameraRaw	No matching film stocks	Keine passenden Filme
+cameraRaw	Film adjustments	Film anpassen
+cameraRaw	Reset sliders	Regler zurücksetzen
+cameraRaw	Tone strength	Tonwertstärke
+cameraRaw	Color strength	Farbstärke
+cameraRaw	Fade	Verblassen
+cameraRaw	Warmth	Wärme
+cameraRaw	Highlight softness	Lichter weichzeichnen
+	Copy Layer Mask	Ebenenmaske kopieren
+	The target layer already has a mask.	Die Zielebene hat bereits eine Maske.
+	The target layer is locked.	Die Zielebene ist gesperrt.
+cameraRaw	Film & Lens Glow	Film- und Objektivleuchten
+cameraRaw	Film halation	Roter Lichthof
+cameraRaw	Lens bloom	Weichzeichnung der Lichter
+cameraRaw	Horizontal streak	Horizontaler Lichtstreif
+cameraRaw	Glow radius (px)	Leuchtradius (px)
+cameraRaw	Highlight threshold	Lichterschwelle
+cameraRaw	Add to Film Favorites	Zu Filmfavoriten hinzufügen
+cameraRaw	Remove from Film Favorites	Aus Filmfavoriten entfernen
+cameraRaw	Show favorite films only	Nur Filmfavoriten anzeigen
+cameraRaw	Favorites	Favoriten
+	Film Halation	Roter Lichthof
+	Lens Bloom	Weichzeichnung der Lichter
+	Lens Streak	Horizontaler Lichtstreif
+	Glow Radius	Leuchtradius (px)
+	Glow Threshold	Lichterschwelle
+	Copy Smart Filter	Smartfilter kopieren
+	Copy Smart Filters	Smartfilter-Gruppe kopieren
+	Choose another smart object.	Wählen Sie ein anderes Smartobjekt.

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 /// One entry: label, command id. `None` = separator.
 pub type Entry = Option<(&'static str, &'static str)>;
+const TOGGLE_MASK: &str = "layer.layerMask.enabled";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ContentKind {
@@ -24,7 +25,7 @@ struct Target {
     name: String,
     label: photocraft_doc::LabelColor,
     clipped: bool,
-    has_mask: bool,
+    mask_enabled: Option<bool>,
     kind: ContentKind,
 }
 
@@ -35,7 +36,7 @@ impl From<&Layer> for Target {
             name: layer.name.clone(),
             label: layer.label,
             clipped: layer.clipped,
-            has_mask: layer.mask.is_some(),
+            mask_enabled: layer.mask.as_ref().map(|mask| mask.enabled),
             kind: match &layer.content {
                 LayerContent::Text(_) => ContentKind::Text,
                 LayerContent::Shape(_) => ContentKind::Shape,
@@ -89,8 +90,8 @@ fn target_entries(l: &Target, multi: bool, has_selection: bool) -> Vec<Entry> {
         _ => v.push(Some(("Rasterize Layer", "layer.rasterize.layer"))),
     }
     v.push(None);
-    if l.has_mask {
-        v.push(Some((tl!("Disable Layer Mask"), "layer.layerMask.enabled")));
+    if let Some(enabled) = l.mask_enabled {
+        v.push(Some((if enabled { tl!("Disable Layer Mask") } else { tl!("Enable Layer Mask") }, TOGGLE_MASK)));
         v.push(Some((tl!("Apply Layer Mask"), "layer.layerMask.apply")));
         v.push(Some((tl!("Delete Layer Mask"), "layer.layerMask.delete")));
     } else {
@@ -437,6 +438,27 @@ fn contents(app: &crate::PhotocraftApp, ui: &mut egui::Ui, l: &Layer, on_set: bo
     target_contents(app, ui, &Target::from(l), on_set, actions, native, &entries)
 }
 
+// A menu opened on a secondary selected layer must address that row's mask,
+// even when the primary layer has no mask. Mouse and keyboard use the same path.
+fn entry_enabled(app: &crate::PhotocraftApp, l: &Target, on_set: bool, id: &str) -> bool {
+    if id == TOGGLE_MASK {
+        return app.session.is_enabled_with(id, &json!({"layer": l.id.0}));
+    }
+    let is_active = app.session.active().is_some_and(|state| state.active_layer == Some(l.id));
+    (!on_set && !is_active) || crate::menus::is_enabled(app, id)
+}
+
+fn queue_entry(l: &Target, on_set: bool, id: &str, actions: &mut Vec<(String, Value)>) {
+    if !on_set {
+        actions.push(("layer.select".into(), json!({"layer": l.id.0})));
+    }
+    let params = match (id, l.mask_enabled) {
+        (TOGGLE_MASK, Some(enabled)) => json!({"layer": l.id.0, "enabled": !enabled}),
+        _ => Value::Null,
+    };
+    actions.push((id.into(), params));
+}
+
 fn target_contents(
     app: &crate::PhotocraftApp,
     ui: &mut egui::Ui,
@@ -450,16 +472,13 @@ fn target_contents(
     let accepts_actions = !native || crate::native_popup_ui::accepts_actions(ui.ctx());
     // A native context menu owns its own keyboard input. Collect its command just like a
     // click; show_native invokes it after returning to ROOT, with the same layer target.
-    if accepts_actions && let Some(id) = take_menu_shortcut(app, ui.ctx(), entries) {
-        let is_active = app.session.active().is_some_and(|state| state.active_layer == Some(l.id));
-        if (!on_set && !is_active) || crate::menus::is_enabled(app, &id) {
-            if !on_set {
-                actions.push(("layer.select".into(), json!({"layer": l.id.0})));
-            }
-            actions.push((id, Value::Null));
-            ui.close();
-            return false;
-        }
+    if accepts_actions
+        && let Some(id) = take_menu_shortcut(app, ui.ctx(), entries)
+        && entry_enabled(app, l, on_set, &id)
+    {
+        queue_entry(l, on_set, &id, actions);
+        ui.close();
+        return false;
     }
     if native {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -469,17 +488,13 @@ fn target_contents(
         match e {
             None => separator(ui, native),
             Some((label, id)) => {
-                let is_active = app.session.active().is_some_and(|s| s.active_layer == Some(l.id));
-                let enabled = if on_set || is_active { crate::menus::is_enabled(app, id) } else { true };
+                let enabled = entry_enabled(app, l, on_set, id);
                 let response = button_with_shortcut(ui, tl!(&label), enabled, native, crate::shortcuts::shortcut_label(app, id));
                 if native && accepts_actions && response.hovered() {
                     crate::native_popup_ui::close_child(ui.ctx());
                 }
                 if accepts_actions && response.clicked() {
-                    if !on_set {
-                        actions.push(("layer.select".into(), json!({"layer": l.id.0})));
-                    }
-                    actions.push((id.into(), Value::Null));
+                    queue_entry(l, on_set, id, actions);
                     ui.close();
                 }
             }
@@ -576,6 +591,10 @@ mod latency_tests;
 #[cfg(test)]
 #[path = "layer_menu_shortcut_tests_v70.rs"]
 mod shortcut_tests_v70;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "layer_png_export_tests_v136.rs"]
+mod png_export_tests;
 
 #[cfg(test)]
 mod tests {
@@ -848,6 +867,52 @@ mod tests {
         let ids: Vec<_> = entries(&layer(&s), false, false).into_iter().flatten().map(|e| e.1).collect();
         let edit = ids.iter().position(|id| *id == "layer.smartObjects.editContents").expect("Edit Contents entry");
         assert_eq!(ids[edit + 1..edit + 3], ["layer.smartObjects.convertToLayers", "layer.rasterize.smartObject"]);
+    }
+
+    #[test]
+    fn mask_menu_tracks_clicked_secondary_layer_for_mouse_and_shortcut_v142() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        for native in [false, true] {
+            let mut app = crate::PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+            app.run("file.new", json!({"width":16,"height":16})).unwrap();
+            app.run("layer.new.layer", json!({"name":"Masked"})).unwrap();
+            let masked = app.session.active().unwrap().active_layer.unwrap();
+            app.run("layer.layerMask.revealAll", json!({})).unwrap();
+            app.run(TOGGLE_MASK, json!({"enabled":false})).unwrap();
+            app.run("layer.new.layer", json!({"name":"Primary"})).unwrap();
+            let primary = app.session.active().unwrap().active_layer.unwrap();
+            app.run("layer.select", json!({"layer":masked.0})).unwrap();
+            app.run("layer.select", json!({"layer":primary.0,"mode":"add"})).unwrap();
+            app.run("edit.keyboardShortcuts", json!({"set":{TOGGLE_MASK:"S"}})).unwrap();
+            let mut h = Harness::builder().with_size(egui::vec2(500.0, 1200.0)).build_ui_state(
+                |ui, state: &mut (crate::PhotocraftApp, Vec<(String, Value)>)| {
+                    let row = state.0.session.active().unwrap().doc.layer(masked).unwrap();
+                    contents(&state.0, ui, row, true, &mut state.1, native);
+                },
+                (app, Vec::new()),
+            );
+            // The accessible label may include the configured shortcut after the command.
+            h.get_by_label_contains(tl!("Enable Layer Mask")).click();
+            h.run_steps(3);
+            for enable in [true, false] {
+                if !enable {
+                    assert!(h.query_by_label_contains(tl!("Disable Layer Mask")).is_some());
+                    h.key_press(egui::Key::S);
+                    h.run_steps(3);
+                }
+                let (app, actions) = h.state_mut();
+                assert_eq!(actions.as_slice(), &[(TOGGLE_MASK.into(), json!({"layer":masked.0,"enabled":enable}))]);
+                for (id, params) in actions.drain(..) {
+                    app.run(&id, params).unwrap();
+                }
+                let st = app.session.active().unwrap();
+                assert_eq!(st.active_layer, Some(primary));
+                assert_eq!(st.selected_layers().len(), 2);
+                assert_eq!(st.doc.layer(masked).unwrap().mask.as_ref().unwrap().enabled, enable);
+                assert!(st.doc.layer(primary).unwrap().mask.is_none());
+                h.run_steps(2);
+            }
+        }
     }
 
     #[test]

@@ -1328,17 +1328,19 @@ pub(crate) fn composite_with_effects_prepared(
     let widths = stroke_widths;
     // A gradient stroke aligned with the layer spans the stroke's own extent.
     let frame = |st: &photocraft_doc::StrokeFx| maps.stroke_frame(st).unwrap_or(sb);
+    let mut inside_mask = None;
     for st in strokes.iter().rev().copied() {
         let (in_w, _) = widths(st);
         if in_w <= 0.0 {
             continue;
         }
-        let mut m = Map::new(w, h, 0.0);
+        let m = inside_mask.get_or_insert_with(|| Map::new(w, h, 0.0));
         for ((mv, a), dv) in m.v.iter_mut().zip(&shape.v).zip(&din) {
             *mv = if inside(*a) { (in_w + 0.5 - dv).clamp(0.0, 1.0) } else { 0.0 };
         }
-        paint_fx(&mut lay, &m, &st.paint, frame(st), anchor, big, st.common.blend, st.common.opacity, patterns);
+        paint_fx(&mut lay, m, &st.paint, frame(st), anchor, big, st.common.blend, st.common.opacity, patterns);
     }
+    drop(inside_mask);
     for (i, e) in rev() {
         if let Effect::BevelEmboss(b) = e
             && maps.bevel_paint[i] == BevelPaint::Inner
@@ -1359,7 +1361,10 @@ pub(crate) fn composite_with_effects_prepared(
     // coverage × opacity not yet taken by strokes above; for Normal strokes this equals stacking
     // them top over bottom.
     if strokes.iter().any(|st| widths(st).1 > 0.0) {
-        let base = work.clone();
+        // The backdrop stays immutable until all stroke shares are accumulated.
+        let mut blended = Buffer { rect: work.rect, px: Vec::with_capacity(work.px.len()) };
+        let mut share = vec![0.0f32; w * h];
+        let mut ones = Map::new(w, h, 0.0);
         let mut acc = vec![[0.0f32; 4]; w * h]; // premultiplied Σ share·blended
         let mut cover = vec![0.0f32; w * h];
         for st in strokes.iter().copied() {
@@ -1371,7 +1376,6 @@ pub(crate) fn composite_with_effects_prepared(
             // for unfilled shapes); the stroke never shows through the shape's pixels. Along a
             // filled shape's outline it covers the part of each edge pixel outside the path.
             let d = vdout.as_ref().unwrap_or(&dout);
-            let mut share = vec![0.0f32; w * h];
             for (i, sh) in share.iter_mut().enumerate() {
                 let band = (out_w + 0.5 - d[i]).clamp(0.0, 1.0);
                 let k = if maps.outline {
@@ -1383,10 +1387,10 @@ pub(crate) fn composite_with_effects_prepared(
                 };
                 *sh = k * st.common.opacity * (1.0 - cover[i]);
                 cover[i] += *sh;
+                ones.v[i] = if *sh > 0.0 { 1.0 } else { 0.0 };
             }
             // The stroke blended over the backdrop at full coverage.
-            let mut blended = base.clone();
-            let ones = Map { w, h, v: share.iter().map(|&s| if s > 0.0 { 1.0 } else { 0.0 }).collect() };
+            blended.px.clone_from(&work.px);
             paint_fx(&mut blended, &ones, &st.paint, frame(st), anchor, big, st.common.blend, 1.0, patterns);
             for ((a, b), s) in acc.iter_mut().zip(&blended.px).zip(&share) {
                 if *s > 0.0 {

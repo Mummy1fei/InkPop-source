@@ -826,6 +826,7 @@
 	Clear Samples	샘플 지우기
 	Click sets foreground · right-click sets background	클릭하여 전경색 설정 · 오른쪽 클릭하여 배경색 설정
 	Click the first point or press {key} to close · Esc cancels	첫 점을 클릭하거나 {key} 키를 눌러 닫기 · Esc 키로 취소
+	Tap {key} to close · Esc cancels	{key} 키를 눌렀다 놓아 닫기 · Esc 키로 취소
 	Click to add a point · drag off or {key}-click or Delete to remove	클릭하여 점 추가 · 바깥으로 드래그하거나 {key} 키를 누른 채 클릭하거나 Delete 키로 제거
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	클릭하여 적용, {key} 키를 누른 채 클릭하여 재정의 지우기, 두 번 클릭하여 스타일 옵션 열기
 	Click to edit the gradient	클릭하여 그레이디언트 편집
@@ -1690,6 +1691,7 @@
 	Allow scripts to connect	스크립트 연결 허용
 	Always	항상
 	Always create smart objects when placing	가져올 때 항상 스마트 오브젝트 만들기
+	Enter Free Transform after placing	가져온 후 자유 변형 시작
 	Animated zoom	확대/축소 애니메이션
 	Apply auto tone	자동 톤 적용
 	Ask	묻기
@@ -3101,3 +3103,134 @@ cameraRaw	Color	색상
 	Drag the center to move, the edge to resize, or just outside to rotate.	중심을 드래그해 이동하고 가장자리에서 크기를 조절하거나 바로 바깥에서 회전하세요.
 	Drag in the direction of the gradient.	그레이디언트 방향으로 드래그하세요.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	끝점을 드래그해 그레이디언트를 조정하고 중점을 드래그해 이동하세요.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	레이어 PNG를 저장할 폴더 선택
+	Layer PNG folder export is unavailable on this platform	이 플랫폼에서는 여러 레이어를 PNG로 폴더에 내보낼 수 없습니다
+	The document selected for PNG export is no longer active	PNG로 내보낼 문서가 더 이상 활성 상태가 아닙니다
+	Exported {exported} layers as PNG	레이어 {exported}개를 PNG로 내보냈습니다
+	Exported {exported} of {requested} layers as PNG	레이어 {requested}개 중 {exported}개를 PNG로 내보냈습니다
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	광학
+cameraRaw	Distortion	왜곡
+cameraRaw	Chromatic Aberration	색수차
+cameraRaw	Lens Blur	렌즈 흐림
+cameraRaw	Blur Amount	흐림 양
+cameraRaw	Bokeh Shape	보케 모양
+cameraRaw	Circle	원형
+cameraRaw	Hexagon	육각형
+cameraRaw	Octagon	팔각형
+cameraRaw	Bokeh Boost	보케 강조
+cameraRaw	Focus Range	초점 범위
+cameraRaw	Pick Focus Point	초점 지점 선택
+cameraRaw	Click the image to set focus.	이미지를 클릭하여 초점을 설정합니다.
+cameraRaw	Focus X	초점 X
+cameraRaw	Focus Y	초점 Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	색상 채널을 방사형으로 확대하거나 축소하여 색 테두리를 만듭니다. 양수는 빨간색을 확대하고 파란색을 축소합니다. 음수는 반대로 적용됩니다.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	양수는 이미지 중앙을 확대하고 음수는 축소합니다. 이미지 가장자리는 고정됩니다.
+cameraRaw	Film Simulation	필름 시뮬레이션
+cameraRaw	Fotufilm color and tone profiles	Fotufilm 색상 및 톤 프로파일
+cameraRaw	Color Negative	컬러 네거티브
+cameraRaw	Color Reversal	컬러 리버설
+cameraRaw	Black and White	흑백 필름
+cameraRaw	Motion Picture	영화용 필름
+cameraRaw	Instant Film	즉석 필름
+cameraRaw	Infrared Film	적외선 필름
+cameraRaw	No matching film stocks	일치하는 필름이 없습니다
+cameraRaw	Film adjustments	필름 조정
+cameraRaw	Reset sliders	슬라이더 초기화
+cameraRaw	Tone strength	명암 강도
+cameraRaw	Color strength	색상 강도
+cameraRaw	Fade	페이드
+cameraRaw	Warmth	따뜻함
+cameraRaw	Highlight softness	하이라이트 부드럽게
+
+# Generated Camera Raw filter parameters (plain context)
+	Film Color Shift	필름 색상 이동
+	Film Simulation	필름 시뮬레이션
+	Film Simulation Amount	필름 시뮬레이션 강도
+	Film Color Amount	필름 색상 강도
+	Film Fade	필름 페이드
+	Film Highlight Softness	필름 하이라이트 부드럽게
+	Film Tone Amount	필름 명암 강도
+	Film Warmth	필름 따뜻함
+	Lens Blur Amount	렌즈 흐림 강도
+	Lens Blur Bokeh	렌즈 흐림 보케 모양
+	Lens Blur Enabled	렌즈 흐림 사용
+	Lens Blur Focus Range	렌즈 흐림 초점 범위
+	Lens Blur Focus X	렌즈 흐림 초점 X
+	Lens Blur Focus Y	렌즈 흐림 초점 Y
+	Lens Blur Highlights	렌즈 흐림 밝은 영역
+	Optics Distortion	광학 왜곡
+	Optics Vignette	광학 비네팅
+
+# Film stock names from the Camera Raw catalog
+	Acros100	Fujifilm Acros 100 II
+	Aerochrome1443	Kodak Aerochrome 1443
+	Aerocolor2460	Kodak Aerocolor IV 2460
+	Agfachrome100	Agfachrome RSX II 100
+	Agfachrome200	Agfachrome RSX II 200
+	Agfachrome50	Agfachrome RSX II 50
+	Astia100f	Fujifilm Astia 100F
+	C200	Fujifilm C200
+	Cinestill400d	CineStill 400D
+	Cinestill800t	CineStill 800T
+	Delta3200	Ilford Delta 3200 Professional
+	Doublex5222	Kodak Double-X 5222
+	Ektachromee100	Kodak Ektachrome E100
+	Ektar100	Kodak Ektar 100
+	Eterna500	Fujifilm Eterna 500
+	Eternavivid500	Fujifilm Eterna Vivid 500
+	F64d	Fujifilm F-64D
+	Fp4plus125	Ilford FP4 Plus
+	Gold200	Kodak Gold 200
+	Hp5plus400	Ilford HP5 Plus
+	Infraredcolor	Infrared Color
+	Instaxmini	Fujifilm instax mini
+	Instaxwide	Fujifilm instax wide
+	Kodachrome200	Kodak Kodachrome 200
+	Kodachrome25	Kodak Kodachrome 25
+	Kodachrome64	Kodak Kodachrome 64
+	Kodacolor100	Kodak Kodacolor 100
+	Lomochromemetropolis	LomoChrome Metropolis
+	Lomochromepurple	LomoChrome Purple
+	Lomochrometurquoise	LomoChrome Turquoise
+	Lomocolor100	Lomography Color Negative 100
+	Phoenix200	Harman Phoenix 200
+	Portra400	Kodak Portra 400
+	Pro160ns	Fujifilm PRO 160NS
+	Pro400h	Fujifilm PRO 400H
+	Provia100 F	Fujifilm Provia 100F
+	Reala100	Fujifilm Reala 100
+	Reala500d	Fujifilm Reala 500D
+	Superia200	Fujifilm Superia 200
+	Superia400	Fujifilm Superia X-TRA 400
+	Tmax100	Kodak T-MAX 100
+	Trix400	Kodak Tri-X 400
+	Ultramax400	Kodak UltraMax 400
+	Velvia50	Fujifilm Velvia 50
+	Verita200d	Kodak VERITA 200D
+	Vision250d	Kodak Vision3 250D
+	Vision500t	Kodak Vision3 500T
+	Copy Layer Mask	레이어 마스크 복사
+	The target layer already has a mask.	대상 레이어에 이미 마스크가 있습니다.
+	The target layer is locked.	대상 레이어가 잠겨 있습니다.
+cameraRaw	Film & Lens Glow	필름 및 렌즈 광채
+cameraRaw	Film halation	필름 할레이션
+cameraRaw	Lens bloom	렌즈 블룸
+cameraRaw	Horizontal streak	가로 빛줄기
+cameraRaw	Glow radius (px)	광채 반경 (px)
+cameraRaw	Highlight threshold	하이라이트 임계값
+cameraRaw	Add to Film Favorites	필름 즐겨찾기에 추가
+cameraRaw	Remove from Film Favorites	필름 즐겨찾기에서 제거
+cameraRaw	Show favorite films only	즐겨찾는 필름만 표시
+cameraRaw	Favorites	즐겨찾기
+	Film Halation	필름 할레이션
+	Lens Bloom	렌즈 블룸
+	Lens Streak	가로 빛줄기
+	Glow Radius	광채 반경 (px)
+	Glow Threshold	하이라이트 임계값
+	Copy Smart Filter	고급 필터 복사
+	Copy Smart Filters	고급 필터 모두 복사
+	Choose another smart object.	다른 고급 개체를 선택하세요.

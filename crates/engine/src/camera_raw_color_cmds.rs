@@ -6,7 +6,7 @@ use photocraft_doc::{Layer, Size};
 pub const OUTPUT: &str = "cameraRaw.createOutput";
 
 pub fn bind_source(params: &mut CameraRaw, doc: &Document, force: bool) -> Result<()> {
-    if params.color_spaces.working == RgbSpace::Document {
+    if params.color_spaces.working == RgbSpace::Document && !params.film_simulation_active() {
         if force {
             params.color_spaces.source_profile.clear();
         }
@@ -15,7 +15,9 @@ pub fn bind_source(params: &mut CameraRaw, doc: &Document, force: bool) -> Resul
     if force || params.color_spaces.source_profile.is_empty() {
         params.color_spaces.source_profile = encode_source(&crate::color_cmds::document_profile(doc)).map_err(|e| bad(RAW, e))?;
     }
-    params.color_spaces.validate_depth(doc.depth == SampleType::F32).map_err(|e| bad(RAW, e))
+    let float = doc.depth == SampleType::F32;
+    params.color_spaces.validate_depth(float).map_err(|e| bad(RAW, e))?;
+    params.validate_film_depth(float).map_err(|e| bad(RAW, e))
 }
 
 pub(super) fn create_output(s: &mut Session, p: &Value) -> Result<Value> {

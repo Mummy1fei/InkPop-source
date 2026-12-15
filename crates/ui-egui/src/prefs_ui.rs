@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use egui::{Color32, RichText, Sense, vec2};
 use photocraft_doc::DocId;
+use photocraft_engine::prefs::view::ViewSettings;
 use photocraft_engine::prefs::{self, SECTIONS, Theme};
 use photocraft_engine::snap::{SnapLine, SnapTargets};
 use serde_json::{Map, Value, json};
@@ -35,6 +36,7 @@ pub struct Runtime {
     saved_value: Option<Value>,
     save_retry: SaveRetry,
     theme_pref: Option<Theme>,
+    view_settings: ViewSettings,
     next_autosave_ms: f64,
     autosaved: HashMap<DocId, u64>,
     log_len: usize,
@@ -127,6 +129,7 @@ pub fn load(app: &mut PhotocraftApp) {
     // before restoring them, so first-frame sync does not remap them a second time.
     app.ui.theme = theme_kind(app.session.prefs().interface.theme);
     crate::dock::restore(app);
+    sync_view_settings(app);
     app.sync_recent();
     crate::tool_brush_persistence::load(app);
     crate::sampling_ui::load(app);
@@ -165,6 +168,27 @@ pub fn load(app: &mut PhotocraftApp) {
             app.ui.status = format!("Recovered {n} document{}", if n == 1 { "" } else { "s" });
         }
     }
+}
+
+/// Apply a loaded or edited preference to the live menu and canvas.
+pub(crate) fn sync_view_settings(app: &mut PhotocraftApp) {
+    let settings = app.session.prefs().view_settings;
+    if settings != app.prefs_rt.view_settings {
+        app.ui.view.extras = settings.extras;
+        app.ui.view.show = settings.show;
+        app.ui.view.snap_to = settings.snap_to;
+        app.ui.extras = settings.overlays;
+        app.prefs_rt.view_settings = settings;
+    }
+}
+
+/// Store an explicit View change via the same revision and merge path as other preferences.
+pub(crate) fn remember_view_settings(app: &mut PhotocraftApp) {
+    let settings = ViewSettings { extras: app.ui.view.extras, show: app.ui.view.show, snap_to: app.ui.view.snap_to, overlays: app.ui.extras };
+    if settings != app.session.prefs().view_settings {
+        app.session.prefs.edit(|p| p.view_settings = settings);
+    }
+    app.prefs_rt.view_settings = settings;
 }
 
 /// Attach the brush preset store once its background load finishes, and surface write
@@ -251,6 +275,7 @@ pub fn tick(app: &mut PhotocraftApp, ctx: &egui::Context) {
     if !app.prefs_rt.loaded {
         load(app);
     }
+    sync_view_settings(app);
     sync_display_scale(app, ctx);
     // Interface theme: a preference change applies to the UI; a theme picked from the Window
     // menu is stored as the preference.
@@ -327,13 +352,9 @@ pub(crate) fn persist(app: &mut PhotocraftApp, now: f64) -> Option<f64> {
     let ours = if layout_only { app.session.prefs().panel_layout.clone() } else { app.session.prefs_value() };
     // A change that was undone (or set a value to what it already was) leaves nothing to write.
     let written = if layout_only {
-        serde_json::to_string(&ours).map_err(|e| e.to_string()).and_then(|text| app.services.save_workspace.as_mut().map_or(Ok(()), |save| save(&text)))
+        write_workspace_if_changed(app)
     } else {
-        (if app.prefs_rt.saved_value.as_ref() == Some(&ours) { Ok(()) } else { write_prefs(app, &ours) }).and_then(|()| {
-            // Keep the independent layout in sync after an ordinary preference save too.
-            let text = serde_json::to_string(&app.session.prefs().panel_layout).map_err(|e| e.to_string())?;
-            app.services.save_workspace.as_mut().map_or(Ok(()), |save| save(&text))
-        })
+        (if app.prefs_rt.saved_value.as_ref() == Some(&ours) { Ok(()) } else { write_prefs(app, &ours) }).and_then(|()| write_workspace_if_changed(app))
     };
     match written {
         Ok(()) => {
@@ -374,6 +395,18 @@ pub(crate) fn persist(app: &mut PhotocraftApp, now: f64) -> Option<f64> {
             Some(delay)
         }
     }
+}
+
+/// Keep the independent workspace current when this instance actually changed its layout.
+/// Unrelated preference edits must never replace another instance's more recent workspace.
+fn write_workspace_if_changed(app: &mut PhotocraftApp) -> Result<(), String> {
+    let layout = &app.session.prefs().panel_layout;
+    if app.prefs_rt.saved_value.as_ref().and_then(|saved| saved.get("panelLayout")) == Some(layout) {
+        return Ok(());
+    }
+    let Some(save) = app.services.save_workspace.as_mut() else { return Ok(()) };
+    let text = serde_json::to_string(layout).map_err(|e| e.to_string())?;
+    save(&text)
 }
 
 /// Write `ours` over the stored preferences, keeping what another instance (a second browser
@@ -435,7 +468,9 @@ pub(crate) fn save_preferences(app: &mut PhotocraftApp) -> Result<(), String> {
     let rev = app.session.prefs.rev();
     let ours = app.session.prefs_value();
     write_prefs(app, &ours)?;
+    write_workspace_if_changed(app)?;
     app.prefs_rt.saved_rev = rev;
+    app.prefs_rt.saved_content_rev = app.session.prefs.content_rev();
     app.prefs_rt.saved_value = Some(ours);
     if let Some(id) = std::mem::take(&mut app.prefs_rt.save_retry).notice {
         crate::notices::resolve(app, id);
@@ -1109,6 +1144,13 @@ fn section_fields(ui: &mut egui::Ui, section: &str, obj: &mut Map<String, Value>
     }
     let mut keys: Vec<String> = order.iter().filter(|k| obj.contains_key(*k)).cloned().collect();
     keys.extend(obj.keys().filter(|k| !order.contains(k)).cloned());
+    // Keep the two placement choices together even when a saved field order predates this toggle.
+    if section == "general" && obj.contains_key("transformAfterPlacing") && obj.contains_key("alwaysCreateSmartObjectsWhenPlacing") {
+        keys.retain(|k| k != "transformAfterPlacing");
+        if let Some(index) = keys.iter().position(|k| k == "alwaysCreateSmartObjectsWhenPlacing") {
+            keys.insert(index + 1, "transformAfterPlacing".into());
+        }
+    }
     egui::Grid::new(("prefs-grid", section)).num_columns(2).spacing([14.0, 7.0]).show(ui, |ui| {
         for k in keys {
             let path = format!("{section}.{k}");
@@ -1121,8 +1163,8 @@ fn section_fields(ui: &mut egui::Ui, section: &str, obj: &mut Map<String, Value>
                 continue;
             }
             let v = obj.get(&k).cloned().unwrap_or(Value::Null);
-            let human = humanize(&k);
-            let label = tl!(&human).to_string();
+            let label =
+                if path == "general.transformAfterPlacing" { tl!("Enter Free Transform after placing").to_string() } else { tl!(&humanize(&k)).to_string() };
             match &v {
                 Value::Bool(b) if path == "general.alwaysCreateSmartObjectsWhenPlacing" => {
                     ui.label(RichText::new(tl!("Place external images as")).color(t.text_dim));
@@ -1666,7 +1708,9 @@ mod tests {
                         assert!(prefs::is_hidden(&path));
                         continue;
                     }
-                    let mut labels = vec![humanize(k)];
+                    // The General editor supplies the full Free Transform command name
+                    // instead of the generic label derived from the stored field name.
+                    let mut labels = vec![if path == "general.transformAfterPlacing" { "Enter Free Transform after placing".into() } else { humanize(k) }];
                     labels.extend(prefs::choices(&format!("{sec}.{k}")).into_iter().flatten().map(|c| choice_label(c)));
                     missing.extend(labels.into_iter().filter(|l| !crate::i18n::has(lang, l)));
                 }
@@ -1789,6 +1833,44 @@ mod tests {
         tick(&mut c, &ctx);
         assert_eq!(c.session.prefs().performance.history_states, 30);
         assert_eq!(c.session.prefs().interface.theme, Theme::Studio);
+    }
+
+    #[test]
+    fn unrelated_preference_saves_cannot_restore_a_stale_workspace() {
+        let original = json!({"dock":{"width":300}});
+        let latest = json!({"dock":{"width":420}});
+        let workspace = Arc::new(Mutex::new(original.to_string()));
+        let make = || {
+            let read = workspace.clone();
+            let write = workspace.clone();
+            PhotocraftApp::new(
+                photocraft_engine::Session::new(),
+                crate::Services {
+                    load_workspace: Some(Box::new(move || Some(read.lock().unwrap().clone()))),
+                    save_workspace: Some(Box::new(move |text| {
+                        *write.lock().unwrap() = text.to_owned();
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
+            )
+        };
+        let (mut stale, mut writer) = (make(), make());
+        assert_eq!(stale.session.prefs().panel_layout, original);
+        writer.session.prefs.set_panel_layout(latest.clone());
+        assert_eq!(persist(&mut writer, 1.0), None);
+
+        stale.run("prefs.set", json!({"path":"performance.historyStates","value":23})).unwrap();
+        assert_eq!(persist(&mut stale, 2.0), None);
+        assert_eq!(make().session.prefs().panel_layout, latest);
+        stale.run("prefs.set", json!({"path":"performance.historyStates","value":24})).unwrap();
+        save_preferences(&mut stale).unwrap();
+        assert_eq!(make().session.prefs().panel_layout, latest);
+
+        let intentional = json!({"dock":{"width":360}});
+        stale.session.prefs.set_panel_layout(intentional.clone());
+        save_preferences(&mut stale).unwrap();
+        assert_eq!(make().session.prefs().panel_layout, intentional);
     }
 
     #[test]

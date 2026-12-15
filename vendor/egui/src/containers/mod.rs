@@ -11,6 +11,7 @@ pub mod menu;
 pub mod modal;
 pub mod panel;
 mod popup;
+mod popup_motion;
 pub(crate) mod resize;
 mod scene;
 pub mod scroll_area;

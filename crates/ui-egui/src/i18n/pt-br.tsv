@@ -830,6 +830,7 @@
 	Clear Samples	Limpar amostras
 	Click sets foreground · right-click sets background	O clique define a cor de primeiro plano · o clique direito define a cor de fundo
 	Click the first point or press {key} to close · Esc cancels	Clique no primeiro ponto ou pressione {key} para fechar · Esc cancela
+	Tap {key} to close · Esc cancels	Pressione e solte {key} para fechar · Esc cancela
 	Click to add a point · drag off or {key}-click or Delete to remove	Clique para adicionar um ponto · arraste para fora, {key}-clique ou Delete para remover
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Clique para aplicar, {key}-clique para limpar substituições, clique duplo para Opções de estilo
 	Click to edit the gradient	Clique para editar o degradê
@@ -1694,6 +1695,7 @@
 	Allow scripts to connect	Permitir conexão de scripts
 	Always	Sempre
 	Always create smart objects when placing	Sempre criar objetos inteligentes ao inserir
+	Enter Free Transform after placing	Ativar Transformação livre após inserir
 	Animated zoom	Zoom animado
 	Apply auto tone	Aplicar tom automático
 	Ask	Perguntar
@@ -2948,3 +2950,66 @@ cameraRaw	Whites	Brancos
 	Drag the center to move, the edge to resize, or just outside to rotate.	Arraste o centro para mover, a borda para redimensionar ou logo fora dela para girar.
 	Drag in the direction of the gradient.	Arraste na direção do gradiente.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Arraste uma extremidade para ajustar o gradiente ou o ponto médio para movê-lo.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Escolha uma pasta para os PNGs das camadas
+	Layer PNG folder export is unavailable on this platform	Esta plataforma não permite exportar várias camadas como PNG para uma pasta
+	The document selected for PNG export is no longer active	O documento selecionado para exportação em PNG não está mais ativo
+	Exported {exported} layers as PNG	{exported} camadas exportadas como PNG
+	Exported {exported} of {requested} layers as PNG	{exported} de {requested} camadas exportadas como PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Óptica
+cameraRaw	Distortion	Distorção
+cameraRaw	Chromatic Aberration	Aberração cromática
+cameraRaw	Lens Blur	Desfoque de lente
+cameraRaw	Blur Amount	Quantidade de desfoque
+cameraRaw	Bokeh Shape	Forma do bokeh
+cameraRaw	Circle	Círculo
+cameraRaw	Hexagon	Hexágono
+cameraRaw	Octagon	Octógono
+cameraRaw	Bokeh Boost	Realce do bokeh
+cameraRaw	Focus Range	Faixa de foco
+cameraRaw	Pick Focus Point	Selecionar ponto de foco
+cameraRaw	Click the image to set focus.	Clique na imagem para definir o foco.
+cameraRaw	Focus X	Foco X
+cameraRaw	Focus Y	Foco Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	A escala radial dos canais cria contornos coloridos. Valores positivos expandem o vermelho e contraem o azul. Valores negativos invertem o efeito.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Valores positivos expandem o centro e valores negativos o contraem. As bordas da imagem permanecem fixas.
+cameraRaw	Film Simulation	Simulação de filme
+cameraRaw	Fotufilm color and tone profiles	Perfis de cor e tom do Fotufilm
+cameraRaw	Color Negative	Negativo colorido
+cameraRaw	Color Reversal	Diapositivo colorido
+cameraRaw	Black and White	Preto e branco
+cameraRaw	Motion Picture	Filme de cinema
+cameraRaw	Instant Film	Filme instantâneo
+cameraRaw	Infrared Film	Filme infravermelho
+cameraRaw	No matching film stocks	Nenhum filme correspondente
+cameraRaw	Film adjustments	Ajustar filme
+cameraRaw	Reset sliders	Redefinir
+cameraRaw	Tone strength	Intensidade tonal
+cameraRaw	Color strength	Intensidade da cor
+cameraRaw	Fade	Desvanecer
+cameraRaw	Warmth	Calor
+cameraRaw	Highlight softness	Suavidade dos realces
+	Copy Layer Mask	Copiar máscara de camada
+	The target layer already has a mask.	A camada de destino já tem uma máscara.
+	The target layer is locked.	A camada de destino está bloqueada.
+cameraRaw	Film & Lens Glow	Brilho de filme e lente
+cameraRaw	Film halation	Halo vermelho do filme
+cameraRaw	Lens bloom	Luz difusa da lente
+cameraRaw	Horizontal streak	Rastro horizontal
+cameraRaw	Glow radius (px)	Raio do brilho (px)
+cameraRaw	Highlight threshold	Limiar dos realces
+cameraRaw	Add to Film Favorites	Adicionar aos filmes favoritos
+cameraRaw	Remove from Film Favorites	Remover dos filmes favoritos
+cameraRaw	Show favorite films only	Mostrar apenas filmes favoritos
+cameraRaw	Favorites	Favoritos
+	Film Halation	Halo vermelho do filme
+	Lens Bloom	Luz difusa da lente
+	Lens Streak	Rastro horizontal
+	Glow Radius	Raio do brilho (px)
+	Glow Threshold	Limiar dos realces
+	Copy Smart Filter	Copiar filtro inteligente
+	Copy Smart Filters	Copiar filtros inteligentes
+	Choose another smart object.	Escolha outro objeto inteligente.

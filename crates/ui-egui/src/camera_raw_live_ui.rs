@@ -14,6 +14,7 @@ pub(super) fn should_reduce(params: &photocraft_algo::camera_raw::CameraRaw) -> 
         && params.noise_luminance == 0.0
         && params.noise_color == 0.0
         && params.grain_amount == 0.0
+        && !params.has_optical_resampling()
         && params.local_adjustments.is_empty()
 }
 
@@ -152,6 +153,9 @@ mod tests {
             CameraRaw { noise_luminance: 1.0, ..spatial.clone() },
             CameraRaw { noise_color: 1.0, ..spatial.clone() },
             CameraRaw { grain_amount: 1.0, ..spatial.clone() },
+            CameraRaw { optics_distortion: 1.0, ..spatial.clone() },
+            CameraRaw { film_color_shift: 1.0, ..spatial.clone() },
+            CameraRaw { lens_blur_enabled: true, ..spatial.clone() },
             CameraRaw { local_adjustments: vec![Default::default()], ..spatial },
         ] {
             assert!(!should_reduce(&params), "fine detail and normalized masks need their own pixel grid");

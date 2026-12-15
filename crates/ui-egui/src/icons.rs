@@ -161,18 +161,63 @@ pub fn button_chrome(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) -
     }
 }
 
+/// Studio interaction treatment for icon buttons and tabs. The SVG or label uses the returned tint.
+pub(crate) fn studio_control_chrome(ui: &egui::Ui, rect: Rect, t: &Tokens, response: &Response, selected: bool, idle_tint: Color32) -> Color32 {
+    studio_control_chrome_at(ui, rect, t, response, if selected { 1.0 } else { 0.0 }, idle_tint)
+}
+
+pub(crate) fn studio_tab_chrome(ui: &egui::Ui, rect: Rect, t: &Tokens, response: &Response, selected: bool, idle_tint: Color32) -> Color32 {
+    studio_control_chrome_at(ui, rect, t, response, crate::tab_strip::selection(ui, response, selected), idle_tint)
+}
+
+fn studio_control_chrome_at(ui: &egui::Ui, rect: Rect, t: &Tokens, response: &Response, selected: f32, idle_tint: Color32) -> Color32 {
+    if !response.enabled() {
+        return t.text_faint;
+    }
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = pointer_hovered(ui, response);
+    let fill = if pressed { t.pressed } else { crate::tab_strip::blend(if hovered { t.hover } else { Color32::TRANSPARENT }, t.accent_soft, selected) };
+    let outline = if response.has_focus() {
+        egui::Stroke::new(1.5, t.accent)
+    } else if selected > 0.0 {
+        egui::Stroke::new(1.0, t.accent_border.gamma_multiply(selected))
+    } else {
+        egui::Stroke::NONE
+    };
+    if fill != Color32::TRANSPARENT || outline != egui::Stroke::NONE {
+        ui.painter().rect(rect, t.radius_sm, fill, outline, egui::StrokeKind::Inside);
+    }
+    crate::tab_strip::blend(if pressed || hovered { t.text } else { idle_tint }, t.accent_text, selected)
+}
+
+pub(crate) fn pointer_hovered(ui: &egui::Ui, response: &Response) -> bool {
+    // egui reports a tap as hovered on release. Touch emits PointerGone in that same frame.
+    response.hovered() && ui.input(|input| input.pointer.hover_pos().is_some())
+}
+
 /// Square icon button: transparent until hovered; `selected` gets the accent treatment.
 pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), Sense::click());
-    let tint = button_chrome(ui, rect, selected, resp.hovered());
+    let t = Tokens::get(ui.ctx());
+    let tint =
+        if t.kind.is_studio() { studio_control_chrome(ui, rect, &t, &resp, selected, t.icon) } else { button_chrome(ui, rect, selected, resp.hovered()) };
     paint(ui, rect, name, (box_size * 0.52).round(), tint);
     if tooltip.is_empty() { resp } else { resp.on_hover_text(tl!(tooltip)) }
 }
 
 /// Rail toggle: "on" gets a quiet filled background and full-strength icon (no accent).
-pub fn rail_button(ui: &mut egui::Ui, name: &str, box_size: f32, on: bool, tooltip: &str) -> Response {
+pub fn rail_button(ui: &mut egui::Ui, name: &str, box_size: f32, on: bool, sense: Sense) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), sense);
+    if t.kind.is_studio() {
+        if on && resp.enabled() {
+            ui.painter().rect_filled(rect, t.radius_sm, t.card);
+            ui.painter().rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
+        }
+        let tint = studio_control_chrome(ui, rect, &t, &resp, false, if on { t.text } else { t.text_dim });
+        paint(ui, rect, name, (box_size * 0.52).round(), tint);
+        return resp;
+    }
     if on {
         ui.painter().rect_filled(rect, t.radius_sm, t.card);
         ui.painter().rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.card_border), egui::StrokeKind::Inside);
@@ -181,7 +226,7 @@ pub fn rail_button(ui: &mut egui::Ui, name: &str, box_size: f32, on: bool, toolt
     }
     let tint = if on || resp.hovered() { t.text } else { t.text_faint };
     paint(ui, rect, name, (box_size * 0.52).round(), tint);
-    if tooltip.is_empty() { resp } else { resp.on_hover_text(tl!(tooltip)) }
+    resp
 }
 
 #[cfg(test)]
@@ -208,6 +253,44 @@ mod tests {
         for (name, b) in m.iter() {
             let s = std::str::from_utf8(b).unwrap();
             assert!(!s.contains("currentColor"), "{name}");
+        }
+    }
+
+    #[test]
+    fn studio_controls_render_distinct_states_without_a_stuck_touch_hover() {
+        use crate::theme::ThemeKind;
+        use egui::{Event, Modifiers, PointerButton, RawInput, Stroke};
+
+        for kind in [ThemeKind::Studio, ThemeKind::StudioLight] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx, kind);
+            let t = Tokens::get(&ctx);
+            let rect = Rect::from_min_size(egui::pos2(20.0, 20.0), Vec2::splat(36.0));
+            let draw = |events, selected, enabled, focus| {
+                let mut tint = Color32::TRANSPARENT;
+                let frame = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+                    ui.add_enabled_ui(enabled, |ui| {
+                        let response = ui.interact(rect, egui::Id::new("studio-control-states"), Sense::click());
+                        if focus {
+                            response.request_focus();
+                        }
+                        tint = studio_control_chrome(ui, rect, &t, &response, selected, t.icon);
+                    });
+                });
+                let chrome = frame.shapes.into_iter().find_map(|s| match s.shape {
+                    egui::Shape::Rect(r) if r.rect == rect => Some((r.fill, r.stroke)),
+                    _ => None,
+                });
+                (tint, chrome)
+            };
+            let click = |pressed| Event::PointerButton { pos: rect.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            assert_eq!(draw(vec![], false, true, false), (t.icon, None));
+            assert_eq!(draw(vec![Event::PointerMoved(rect.center())], false, true, false), (t.text, Some((t.hover, Stroke::NONE))));
+            assert_eq!(draw(vec![click(true)], false, true, false), (t.text, Some((t.pressed, Stroke::NONE))));
+            assert_eq!(draw(vec![click(false), Event::PointerGone], false, true, false), (t.icon, None));
+            assert_eq!(draw(vec![], true, true, false), (t.accent_text, Some((t.accent_soft, Stroke::new(1.0, t.accent_border)))));
+            assert_eq!(draw(vec![], true, false, false), (t.text_faint, None));
+            assert_eq!(draw(vec![], false, true, true), (t.icon, Some((Color32::TRANSPARENT, Stroke::new(1.5, t.accent)))));
         }
     }
 

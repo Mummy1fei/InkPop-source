@@ -576,6 +576,7 @@ impl<'a> Popup<'a> {
         let anchor_rect = anchor.rect(id, &ctx)?;
 
         let (pivot, anchor) = best_align.pivot_pos(&anchor_rect, gap);
+        let animate_menu = kind != PopupKind::Tooltip && interactable;
 
         let mut area = Area::new(id)
             .order(kind.order())
@@ -583,6 +584,7 @@ impl<'a> Popup<'a> {
             .fixed_pos(anchor)
             .sense(sense)
             .interactable(interactable)
+            .fade_in(!animate_menu)
             .layout(layout)
             .sizing_pass(!was_open_last_frame)
             .info(info.unwrap_or_else(|| {
@@ -600,8 +602,17 @@ impl<'a> Popup<'a> {
 
         let mut response = area.show(&ctx, |ui| {
             style.apply(ui.style_mut());
+            if animate_menu {
+                Self::animate_menu_area(ui);
+            }
             let frame = frame.unwrap_or_else(|| Frame::popup(ui.style()));
-            frame.show(ui, content).inner
+            frame.show(ui, |ui| {
+                if animate_menu {
+                    crate::menu_motion::scope(ui, id, kind != PopupKind::Menu, content)
+                } else {
+                    content(ui)
+                }
+            }).inner
         });
 
         // If the popup was just opened with a click, we don't want to immediately close it again.
@@ -649,6 +660,18 @@ impl<'a> Popup<'a> {
 
 /// ## Static methods
 impl Popup<'_> {
+    /// Give a custom menu Area the same paint-only transition as a Popup.
+    ///
+    /// Call this before drawing the menu inside an Area with `.fade_in(false)`.
+    pub fn animate_menu_area(ui: &Ui) {
+        super::popup_motion::track(ui);
+    }
+
+    /// Discard the current viewport's menu pictures when reusing it for a new owner session.
+    pub fn discard_menu_transitions(ctx: &Context) {
+        super::popup_motion::discard(ctx);
+    }
+
     /// The default ID when constructing a popup from the [`Response`] of e.g. a button.
     pub fn default_response_id(response: &Response) -> Id {
         response.id.with("popup")

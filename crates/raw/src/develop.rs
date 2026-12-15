@@ -201,6 +201,7 @@ pub fn develop_sensor(s: &Sensor, opts: &DevelopOptions) -> Result<Developed> {
             let bl = &s.black;
             let periodic = bl.delta_h.is_empty() && bl.delta_v.is_empty() && matches!(bl.rows, 1 | 2) && matches!(bl.cols, 1 | 2);
             plane.fill_rows(band, |y0, chunk| {
+                let mut gains = GainScratch::default();
                 for (r, prow) in chunk.chunks_exact_mut(stride).enumerate() {
                     let row = &mut prow[PAD..PAD + w];
                     let y = c.y + y0 + r;
@@ -238,8 +239,8 @@ pub fn develop_sensor(s: &Sensor, opts: &DevelopOptions) -> Result<Developed> {
                     }
                     // Lens-shading gain maps, after the white-balance clip so clipped
                     // highlights stay neutral.
-                    if let Some(g) = gain_row(s, y, c.x, w, 0) {
-                        for (v, g) in row.iter_mut().zip(g) {
+                    if let Some(g) = gains.gain_row(s, y, c.x, w, 0) {
+                        for (v, &g) in row.iter_mut().zip(g) {
                             *v = (*v * g).clamp(0.0, 1.0);
                         }
                     }
@@ -255,6 +256,7 @@ pub fn develop_sensor(s: &Sensor, opts: &DevelopOptions) -> Result<Developed> {
             phase = None;
             rgb = vec![0.0f32; w * h * 3];
             par::chunks_mut(&mut rgb, band * w * 3, |b, chunk| {
+                let mut gains = GainScratch::default();
                 for (r, row) in chunk.chunks_exact_mut(w * 3).enumerate() {
                     let y = c.y + b * band + r;
                     for i in 0..w {
@@ -263,8 +265,8 @@ pub fn develop_sensor(s: &Sensor, opts: &DevelopOptions) -> Result<Developed> {
                         }
                     }
                     for k in 0..3 {
-                        if let Some(g) = gain_row(s, y, c.x, w, k) {
-                            for (i, g) in g.into_iter().enumerate() {
+                        if let Some(g) = gains.gain_row(s, y, c.x, w, k) {
+                            for (i, &g) in g.iter().enumerate() {
                                 row[i * 3 + k] = (row[i * 3 + k] * g).clamp(0.0, 1.0);
                             }
                         }
@@ -310,31 +312,44 @@ pub fn develop_sensor(s: &Sensor, opts: &DevelopOptions) -> Result<Developed> {
     })
 }
 
-/// Gain-map factors (DNG OpcodeList2 GainMap) for data row `y`, columns
-/// `x0..x0 + w`, sample `k`; `None` when no map touches the row.
-fn gain_row(s: &Sensor, y: usize, x0: usize, w: usize, k: usize) -> Option<Vec<f32>> {
-    let a = s.active;
-    if s.gain_maps.is_empty() || y < a.y || a.width == 0 || a.height == 0 {
-        return None;
-    }
-    let ay = y - a.y;
-    // Map points are placed in coordinates relative to the (active) image.
-    let rv = (ay as f64 + 0.5) / a.height as f64;
-    let mut out: Option<Vec<f32>> = None;
-    for m in &s.gain_maps {
-        if k < m.plane || k >= m.plane.saturating_add(m.planes) || ay < m.top || ay >= m.bottom || !(ay - m.top).is_multiple_of(m.row_pitch) {
-            continue;
+// Each parallel band owns its row buffers. Images without GainMap opcodes never allocate them.
+#[derive(Default)]
+struct GainScratch {
+    grid: Vec<f32>,
+    factors: Vec<f32>,
+}
+
+impl GainScratch {
+    /// Gain-map factors (DNG OpcodeList2 GainMap) for data row `y`, columns
+    /// `x0..x0 + w`, sample `k`; `None` when no map touches the row.
+    fn gain_row(&mut self, s: &Sensor, y: usize, x0: usize, w: usize, k: usize) -> Option<&[f32]> {
+        let a = s.active;
+        if s.gain_maps.is_empty() || y < a.y || a.width == 0 || a.height == 0 {
+            return None;
         }
-        let row = m.row(rv, k - m.plane);
-        let o = out.get_or_insert_with(|| vec![1.0; w]);
-        for (i, f) in o.iter_mut().enumerate() {
-            let x = x0 + i;
-            if x >= a.x && m.covers(x - a.x, ay) {
-                *f *= m.at(&row, ((x - a.x) as f64 + 0.5) / a.width as f64);
+        let ay = y - a.y;
+        // Map points are placed in coordinates relative to the (active) image.
+        let rv = (ay as f64 + 0.5) / a.height as f64;
+        let mut touched = false;
+        for m in &s.gain_maps {
+            if k < m.plane || k >= m.plane.saturating_add(m.planes) || ay < m.top || ay >= m.bottom || !(ay - m.top).is_multiple_of(m.row_pitch) {
+                continue;
+            }
+            m.row_into(rv, k - m.plane, &mut self.grid);
+            if !touched {
+                self.factors.clear();
+                self.factors.resize(w, 1.0);
+                touched = true;
+            }
+            for (i, f) in self.factors.iter_mut().enumerate() {
+                let x = x0 + i;
+                if x >= a.x && m.covers(x - a.x, ay) {
+                    *f *= m.at(&self.grid, ((x - a.x) as f64 + 0.5) / a.width as f64);
+                }
             }
         }
+        touched.then_some(self.factors.as_slice())
     }
-    out
 }
 
 /// Linear 0..1 → gamma-1.8 16-bit code. Tabulated over `s = sqrt(v)`, where

@@ -76,6 +76,10 @@ impl Widget for RadioButton<'_> {
             )
         });
 
+        if let Some(rows) = &ui.menu_motion && text.is_some() {
+            rows.lock().paint(ui, &prepared.response, &mut prepared.sized.frame, false, true);
+        }
+
         if ui.is_rect_visible(prepared.response.rect) {
             // let visuals = ui.style().interact_selectable(&response, checked); // too colorful
             let visuals = *ui.style().interact(&prepared.response);

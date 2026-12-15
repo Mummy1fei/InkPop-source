@@ -33,18 +33,23 @@ impl GainMap {
     /// Gains along the map's horizontal points for image-relative row `rv`
     /// and map plane `mp` (vertical interpolation done).
     pub fn row(&self, rv: f64, mp: usize) -> Vec<f32> {
+        let mut row = Vec::new();
+        self.row_into(rv, mp, &mut row);
+        row
+    }
+
+    pub(crate) fn row_into(&self, rv: f64, mp: usize, out: &mut Vec<f32>) {
+        out.clear();
         let mp = mp.min(self.map_planes.saturating_sub(1));
         let fv = ((rv - self.origin_v) / self.spacing_v).clamp(0.0, (self.points_v - 1) as f64);
         let i0 = (fv.floor() as usize).min(self.points_v - 1);
         let i1 = (i0 + 1).min(self.points_v - 1);
         let t = (fv - i0 as f64) as f32;
-        (0..self.points_h)
-            .map(|j| {
-                let a = self.gains.get((i0 * self.points_h + j) * self.map_planes + mp).copied().unwrap_or(1.0);
-                let b = self.gains.get((i1 * self.points_h + j) * self.map_planes + mp).copied().unwrap_or(1.0);
-                a + (b - a) * t
-            })
-            .collect()
+        out.extend((0..self.points_h).map(|j| {
+            let a = self.gains.get((i0 * self.points_h + j) * self.map_planes + mp).copied().unwrap_or(1.0);
+            let b = self.gains.get((i1 * self.points_h + j) * self.map_planes + mp).copied().unwrap_or(1.0);
+            a + (b - a) * t
+        }));
     }
 
     /// Interpolates a [`GainMap::row`] at image-relative column `rh`.
@@ -198,6 +203,11 @@ mod tests {
         assert_eq!(skipped, vec!["WarpRectilinear".to_string()]);
         let m = &maps[0];
         // Bilinear: centre of the 2×2 grid.
+        let mut reused = vec![99.0; 17];
+        for rv in [0.0, 0.5, 0.75, 1.0] {
+            m.row_into(rv, 0, &mut reused);
+            assert_eq!(reused, [1.0 + 2.0 * rv as f32, 2.0 + 2.0 * rv as f32]);
+        }
         let row = m.row(0.5, 0);
         assert!((m.at(&row, 0.5) - 2.5).abs() < 1e-6);
         assert!((m.at(&m.row(0.0, 0), 0.0) - 1.0).abs() < 1e-6);

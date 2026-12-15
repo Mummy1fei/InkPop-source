@@ -856,6 +856,24 @@ fn interior_effects_keep_the_layer_alpha() {
 }
 
 #[test]
+fn repeated_strokes_reset_coverage_and_backdrop_v141() {
+    let yellow = |position| {
+        Effect::Stroke(StrokeFx { common: FxCommon::new(BlendMode::Normal, 0.5), size: 3.0, position, paint: FxPaint::Color(Color::rgb(1.0, 1.0, 0.0)) })
+    };
+    let mut lower = stroke(7.0, StrokePosition::Outside);
+    if let Effect::Stroke(st) = &mut lower {
+        st.common.blend = BlendMode::Multiply;
+    }
+    let d = fx_doc(vec![yellow(StrokePosition::Outside), lower, yellow(StrokePosition::Inside), stroke(6.0, StrokePosition::Inside)]);
+    let buf = flatten(&d);
+    assert!(close4(buf.get(8, 20), [0.5, 0.5, 0.5, 1.0]));
+    assert!(close4(buf.get(5, 20), [0.0, 0.0, 1.0, 1.0]));
+    assert!(close4(buf.get(10, 20), [0.5, 0.5, 0.5, 1.0]));
+    assert!(close4(buf.get(14, 20), [0.0, 0.0, 1.0, 1.0]));
+    assert!(close4(buf.get(20, 20), [1.0, 0.0, 0.0, 1.0]));
+}
+
+#[test]
 fn upper_stroke_blends_with_the_backdrop_not_the_lower_stroke() {
     // Multiply yellow (3 px) listed above a Normal blue (8 px): the inner ring multiplies the
     // white backdrop (stays yellow), the outer ring is blue.

@@ -73,7 +73,7 @@ fn triangle_edges_feather_without_changing_the_interior_rgb_or_hsva_mapping() {
             assert!((sample(&mesh, midpoint + vec2(0.75 / ppp, 0.0))[3] - 255.0).abs() < 0.1);
             let point = tri[0] + (tri[1] - tri[0]) * 0.3 + (tri[2] - tri[0]) * 0.2;
             let actual = sample(&mesh, point);
-            let hue = Color32::from(Hsva::new(0.37, 1.0, 1.0, 1.0)).to_array();
+            let hue = Color32::from_rgb(0, 255, 56).to_array();
             for channel in 0..3 {
                 let original_rgb = f32::from(hue[channel]) * 0.5 + 255.0 * 0.3;
                 assert!((actual[channel] - original_rgb).abs() <= 1.0, "RGB field shifted: {actual:?}");
@@ -151,5 +151,18 @@ fn export_antialiased_wheel_mesh_evidence_v85() {
         let png = photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).unwrap();
         assert_eq!(photocraft_codecs::decode(&png).unwrap().to_rgba8(), rgba);
         std::fs::write(out.join(format!("wheel-aa-{}ppp.png", (ppp * 100.0) as u32)), png).unwrap();
+    }
+}
+
+#[test]
+fn wheel_triangle_matches_selected_encoded_srgb_at_the_marker() {
+    let (_, _, _, tri) = geometry(240.0);
+    for rgb in [[245u8, 97, 10], [39, 167, 84], [43, 61, 172], [105, 107, 110]] {
+        let [h, s, v] = crate::color_picker_ui::rgb_to_hsv(rgb.map(|x| f32::from(x) / 255.0));
+        let marker = tri[0] + (tri[1] - tri[0]) * ((1.0 - s) * v) + (tri[2] - tri[0]) * (1.0 - v);
+        let actual = sample(&triangle_mesh(tri, h / 360.0, 1.5), marker);
+        for (raster, expected) in actual[..3].iter().zip(rgb) {
+            assert!((*raster - f32::from(expected)).abs() <= 1.0, "{rgb:?}: {actual:?}");
+        }
     }
 }

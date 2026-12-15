@@ -168,6 +168,8 @@ impl LiquifyDialog {
             "redo": self.redo.len(),
             "meshSize": self.cell,
             "maxDisplacement": self.field.max_displacement(),
+            "zoom": self.zoom,
+            "center": self.center,
             "proxy": [self.proxy.w, self.proxy.h],
             "dabMs": self.dab_ms,
         })
@@ -179,6 +181,7 @@ impl LiquifyDialog {
             tool: o.tool,
             size: f64::from(o.size),
             density: f64::from(o.density),
+            feathered_edge: true,
             pressure: f64::from(o.pressure),
             rate: f64::from(o.rate),
             points: Vec::new(),
@@ -657,6 +660,20 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             });
             widgets::hairline(ui);
             widgets::section_label(ui, tl!("View Options"));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("−").on_hover_text(tl!("Zoom Out")).clicked() {
+                    d.zoom = (d.zoom / 1.25).clamp(0.01, 32.0);
+                }
+                if ui.button("+").on_hover_text(tl!("Zoom In")).clicked() {
+                    d.zoom = (d.zoom * 1.25).clamp(0.01, 32.0);
+                }
+                if ui.button("100%").clicked() {
+                    d.zoom = 1.0;
+                }
+                if ui.button(tl!("Fit on Screen")).clicked() {
+                    d.zoom = 0.0;
+                }
+            });
             widgets::checkbox(ui, &mut d.opts.show_mesh, tl!("Show Mesh"));
             ui.horizontal(|ui| {
                 ui.label(tl!("Mesh Size"));
@@ -759,9 +776,11 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         clip.rect_stroke(img, 0.0, Stroke::new(1.0, t.separator), egui::StrokeKind::Outside);
         // Mouse → strokes (Space or middle button pans).
         let pan = ui.input(|i| i.key_down(egui::Key::Space) || i.pointer.middle_down());
-        if pan && resp.dragged() {
-            let dl = resp.drag_delta();
-            d.center = [d.center[0] - f64::from(dl.x / d.zoom), d.center[1] - f64::from(dl.y / d.zoom)];
+        if pan {
+            if resp.dragged() {
+                let dl = resp.drag_delta();
+                d.center = [d.center[0] - f64::from(dl.x / d.zoom), d.center[1] - f64::from(dl.y / d.zoom)];
+            }
         } else if let Some(pp) = resp.interact_pointer_pos() {
             let q = to_doc(d, area, pp);
             let pr = 1.0;
@@ -772,7 +791,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     events.push(ToolEvent::Move { x: q[0], y: q[1], pressure: pr });
                     ctx.request_repaint();
                 }
-            } else if resp.drag_started() || (resp.is_pointer_button_down_on() && d.cur.is_none()) {
+            } else if resp.is_pointer_button_down_on() && d.cur.is_none() && ui.input(|i| i.pointer.primary_down()) {
                 events.push(ToolEvent::Down { x: q[0], y: q[1], pressure: pr });
             } else if resp.dragged() || resp.is_pointer_button_down_on() {
                 let moved = d.cur.as_ref().is_some_and(|(_, l)| l[0] != q[0] || l[1] != q[1]);

@@ -4,7 +4,7 @@ use crate::theme::palette::ScrollAreaPaletteExt;
 use egui::emath::GuiRounding as _;
 use egui::{Align2, Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use photocraft_color::BlendMode;
-use photocraft_doc::{Layer, LayerContent, LayerId};
+use photocraft_doc::{DocId, Layer, LayerContent, LayerId};
 use serde_json::{Value, json};
 
 use crate::state::Tool;
@@ -64,28 +64,17 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         .exact_size(w)
         .frame(egui::Frame::NONE.fill(palette::color(ui.ctx(), ColorSlot::Toolbar)).inner_margin(egui::Margin::symmetric(m, 8)))
         .show(ui, |ui| {
-            if t.pro {
+            let studio = t.kind.is_studio();
+            if studio || t.pro {
                 let r = ui.max_rect();
-                ui.painter().line_segment([r.right_top() + vec2(m as f32, -8.0), r.right_bottom() + vec2(m as f32, 8.0)], Stroke::new(1.0, t.separator));
+                let seam = m as f32 - if studio { 0.5 } else { 0.0 };
+                ui.painter().line_segment([r.right_top() + vec2(seam, -8.0), r.right_bottom() + vec2(seam, 8.0)], Stroke::new(1.0, t.separator));
+            }
+            if t.pro {
                 // collapse chevrons like Photoshop's toolbar header
                 let (cr, _) = ui.allocate_exact_size(vec2(bx, 14.0), Sense::hover());
                 icons::paint(ui, cr, "chevrons-right", 11.0, t.text_faint);
                 ui.add_space(4.0);
-            }
-            // Subtle violet wash at the bottom of the toolbar.
-            let full = ui.max_rect();
-            if !t.bevel && !t.pro && t.dark() {
-                let mut mesh = egui::Mesh::default();
-                let r = Rect::from_min_max(pos2(full.left() - 7.0, full.bottom() - 260.0), pos2(full.right() + 7.0, full.bottom() + 8.0));
-                let top = Color32::TRANSPARENT;
-                let bottom = Color32::from_rgba_unmultiplied(90, 70, 190, 34);
-                mesh.colored_vertex(r.left_top(), top);
-                mesh.colored_vertex(r.right_top(), top);
-                mesh.colored_vertex(r.right_bottom(), bottom);
-                mesh.colored_vertex(r.left_bottom(), bottom);
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(0, 2, 3);
-                ui.painter().add(mesh);
             }
             ui.spacing_mut().item_spacing = vec2(2.0, 3.0);
             let flyout_id = egui::Id::new("tool-flyout");
@@ -122,8 +111,18 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                             let resp = if show_tip { resp.on_hover_text(tip) } else { resp };
                             if slot.len() > 1 {
                                 let r = resp.rect;
-                                let tri = vec![r.right_bottom() + vec2(-2.0, -2.0), r.right_bottom() + vec2(-6.0, -2.0), r.right_bottom() + vec2(-2.0, -6.0)];
-                                ui.painter().add(egui::Shape::convex_polygon(tri, t.text_faint, Stroke::NONE));
+                                // Give the indicator the same inset along both rounded edges.
+                                let inset = if studio { 3.0 } else { 2.0 };
+                                let corner = r.right_bottom() - Vec2::splat(inset);
+                                let tri = vec![corner, corner - vec2(4.0, 0.0), corner - vec2(0.0, 4.0)];
+                                let tint = if studio && sel {
+                                    t.accent_text
+                                } else if studio {
+                                    t.text_dim
+                                } else {
+                                    t.text_faint
+                                };
+                                ui.painter().add(egui::Shape::convex_polygon(tri, tint, Stroke::NONE));
                             }
                             if resp.clicked() && ui.data(|d| d.get_temp::<egui::Id>(held_id)) != Some(key) {
                                 crate::tool_group_memory::select(&mut app.ui, tool);
@@ -172,7 +171,9 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                                     let area = egui::Area::new(key.with("flyout"))
                                         .order(egui::Order::Foreground)
                                         .fixed_pos(anchor.right_top() + vec2(6.0, 0.0))
+                                        .fade_in(false)
                                         .show(ui.ctx(), |ui| {
+                                            egui::Popup::animate_menu_area(ui);
                                             egui::Frame::popup(ui.style()).show(ui, |ui| {
                                                 contents(app, ui);
                                             });
@@ -247,11 +248,10 @@ fn tool_flyout_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, slot: &[Tool
     ui.spacing_mut().item_spacing.y = 0.0;
     let mut selected = false;
     let fw = tool_flyout_width(ui, slot, t);
+    let mut hover = crate::native_popup_ui::RowHover::new(ui);
     for &item in slot.iter() {
         let (r, ir) = ui.allocate_exact_size(vec2(fw, 26.0), Sense::click());
-        if ir.hovered() {
-            ui.painter().rect_filled(r, 3.0, t.hover);
-        }
+        hover.row(&ir, r, true);
         if item == tool {
             ui.painter().rect_filled(Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(4.0, 4.0)), 0.0, t.text);
         }
@@ -266,6 +266,7 @@ fn tool_flyout_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, slot: &[Tool
             selected = true;
         }
     }
+    hover.paint(ui, flyout_id.with(slot), 3.0, t.hover);
     selected
 }
 
@@ -646,7 +647,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                             widgets::value_field(ui, &mut o.magnetic_width, 1.0..=256.0, "px", 58.0)
                                 .on_hover_text(tl!("Follows only edges this close to the pointer ([ and ] change it)"));
                             opt_label(ui, tl!("Contrast"));
-                            widgets::value_field(ui, &mut o.magnetic_contrast, 1.0..=100.0, "%", 58.0)
+                            widgets::percentage_field(ui, &mut o.magnetic_contrast, 1.0..=100.0, 58.0, tl!("Contrast"))
                                 .on_hover_text(tl!("Higher values follow only edges that contrast sharply with their surroundings"));
                             opt_label(ui, tl!("Frequency"));
                             widgets::value_field(ui, &mut o.magnetic_frequency, 0.0..=100.0, "", 50.0)
@@ -659,7 +660,10 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         if widgets::secondary_button(ui, tl!("Select and Mask…"), 0.0).clicked() {
                             let _ = crate::menus::invoke(app, ui.ctx(), "select.selectAndMask", json!({}));
                         }
-                        if crate::lasso_ui::active(app) || (app.ui.tool == Tool::PolygonLasso && !app.ui.polygon.is_empty()) {
+                        if app.ui.tool == Tool::PolygonLasso && app.ui.polygon.len() >= 3 {
+                            let key = if ui.ctx().os().is_mac() { "⌘" } else { "Ctrl" };
+                            hint(ui, &crate::i18n::fmt(tl!("Tap {key} to close · Esc cancels"), &[("key", key)]));
+                        } else if crate::lasso_ui::active(app) || (app.ui.tool == Tool::PolygonLasso && !app.ui.polygon.is_empty()) {
                             hint(
                                 ui,
                                 &crate::i18n::fmt(
@@ -703,7 +707,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                             app.ui.tool_options.bucket_fill_pattern = src == 1;
                         }
                         opt_label(ui, tl!("Opacity"));
-                        widgets::value_field(ui, &mut app.ui.tool_options.fill_opacity, 1.0..=100.0, "%", 62.0);
+                        widgets::percentage_field(ui, &mut app.ui.tool_options.fill_opacity, 1.0..=100.0, 62.0, tl!("Opacity"));
                         opt_label(ui, tl!("Tolerance"));
                         widgets::value_field(ui, &mut app.ui.tool_options.tolerance, 0.0..=255.0, "", 58.0);
                         widgets::checkbox(ui, &mut app.ui.tool_options.anti_alias, tl!("Anti-alias"));
@@ -742,7 +746,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         let opts: Vec<(BlendMode, &str)> = BlendMode::LAYER_MODES.iter().map(|m| (*m, m.label())).collect();
                         widgets::dropdown(ui, "gradient-blend-mode", &mut app.ui.tool_options.gradient_blend_mode, &opts, 96.0);
                         opt_label(ui, tl!("Opacity"));
-                        widgets::value_field(ui, &mut app.ui.tool_options.fill_opacity, 1.0..=100.0, "%", 62.0);
+                        widgets::percentage_field(ui, &mut app.ui.tool_options.fill_opacity, 1.0..=100.0, 62.0, tl!("Opacity"));
                         widgets::checkbox(ui, &mut app.ui.tool_options.gradient_reverse, tl!("Reverse"));
                         widgets::checkbox(ui, &mut app.ui.tool_options.gradient_dither, tl!("Dither"));
                         // Live mode: the options also change a selected gradient fill layer.
@@ -925,7 +929,7 @@ fn opt_label(ui: &mut egui::Ui, s: &str) {
 fn percent_field(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32) {
     opt_label(ui, label);
     let mut percent = *value * 100.0;
-    if widgets::value_field(ui, &mut percent, range, "%", width).changed() {
+    if widgets::percentage_field(ui, &mut percent, range, width, label).changed() {
         *value = percent / 100.0;
     }
 }
@@ -1020,40 +1024,74 @@ pub fn right_dock(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 (tl!("Brushes"), Group::Brush),
                 (tl!("Tool Presets"), Group::ToolPresets),
                 (tl!("Brush Favorites"), Group::BrushFavorites),
+                (tl!("Character"), Group::Character),
             ];
-            for (name, g) in entries {
-                let icon = g.icon();
-                // Studio floats Properties outside the dock.
-                let legacy_floating = match g {
-                    Group::Brush => p.brush_floating,
-                    Group::ToolPresets => p.tool_presets_floating,
-                    _ => false,
-                };
-                let docked = (t.pro || g != Group::Properties) && !app.ui.dock.floating.contains(&g) && !legacy_floating;
-                let on = crate::dock::rail_active(app, g, docked);
-                let button = icons::rail_button(ui, icon, rb, on, name);
-                let drag = ui.interact(button.rect, ui.id().with(("rail-panel-drag", g)), Sense::click_and_drag());
-                drag.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
-                if drag.drag_started() && !app.session.prefs().workspace_locked {
-                    crate::panel_workspace::migrate(app, ui.ctx());
-                    crate::dock::reveal(app, g);
-                }
-                if drag.dragged()
-                    && !app.session.prefs().workspace_locked
-                    && let Some(c) = app.ui.dock.containers.iter().find(|c| c.tabs.iter().any(|t| t.group == g))
-                {
-                    let tab = if c.tabs.iter().all(|t| t.group == g) { None } else { c.tabs.iter().position(|t| t.group == g) };
-                    egui::DragAndDrop::set_payload(ui.ctx(), crate::panel_workspace::Payload { container: c.id, tab });
-                }
-                if drag.clicked() {
-                    crate::dock::rail_click(app, g, docked);
-                }
-            }
+            let mut minimized: Vec<_> = crate::panel_workspace::minimized_hosts(app).collect();
+            let auxiliary = crate::panel_workspace::native::auxiliary_rail_entries(ui.ctx(), app.frame);
+            egui::ScrollArea::vertical()
+                .id_salt("panel-icon-rail-scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show_palette(ui, |ui| {
+                    for (name, g) in entries {
+                        let icon = g.icon();
+                        // Studio floats Properties outside the dock.
+                        let legacy_floating = match g {
+                            Group::Brush => p.brush_floating,
+                            Group::ToolPresets => p.tool_presets_floating,
+                            _ => false,
+                        };
+                        let docked = (t.pro || g != Group::Properties) && !app.ui.dock.floating.contains(&g) && !legacy_floating;
+                        let on = crate::dock::rail_active(app, g, docked);
+                        if !on && let Some(index) = minimized.iter().position(|(_, tab)| tab.group == g) {
+                            let (id, tab) = minimized.remove(index);
+                            let title = tl!(tab.group.tabs(t.pro).get(tab.index).copied().unwrap_or("Panel"));
+                            if minimized_rail_button(ui, icon, rb, title, &t) {
+                                crate::panel_workspace::restore_host(app, id);
+                            }
+                            continue;
+                        }
+                        let button = icons::rail_button(ui, icon, rb, on, Sense::click_and_drag()).on_hover_text(name);
+                        button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+                        if button.drag_started() && !app.session.prefs().workspace_locked {
+                            crate::panel_workspace::migrate(app, ui.ctx());
+                            crate::dock::reveal(app, g);
+                        }
+                        if button.dragged()
+                            && !app.session.prefs().workspace_locked
+                            && let Some(c) = app.ui.dock.containers.iter().find(|c| c.tabs.iter().any(|t| t.group == g))
+                        {
+                            let tab = if c.tabs.iter().all(|t| t.group == g) { None } else { c.tabs.iter().position(|t| t.group == g) };
+                            egui::DragAndDrop::set_payload(ui.ctx(), crate::panel_workspace::Payload { container: c.id, tab });
+                        }
+                        if button.clicked() {
+                            crate::dock::rail_click(app, g, docked);
+                        }
+                    }
+                    for (id, tab) in minimized {
+                        let name = tl!(tab.group.tabs(t.pro).get(tab.index).copied().unwrap_or("Panel"));
+                        if ui.push_id(("minimized-floating-panel", id), |ui| minimized_rail_button(ui, tab.group.icon(), rb, name, &t)).inner {
+                            crate::panel_workspace::restore_host(app, id);
+                        }
+                    }
+                    for entry in auxiliary {
+                        if ui.push_id(("minimized-auxiliary-panel", &entry.key), |ui| minimized_rail_button(ui, entry.icon, rb, &entry.title, &t)).inner {
+                            crate::panel_workspace::native::restore_auxiliary(ui.ctx(), &entry.key);
+                        }
+                    }
+                });
         });
     if !t.pro {
         dock_panels(app, ui, &p, &t);
     }
     crate::dock::persist(app, ui.ctx());
+}
+
+fn minimized_rail_button(ui: &mut egui::Ui, icon: &str, width: f32, title: &str, tokens: &Tokens) -> bool {
+    let response = icons::rail_button(ui, icon, width, true, Sense::click()).on_hover_text(title);
+    let dot = response.rect.right_center() - vec2(2.5, 0.0);
+    ui.painter().circle_filled(dot, 1.5, tokens.accent);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    response.clicked()
 }
 
 /// The right dock's width range (points).
@@ -1333,9 +1371,11 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     actions.push(("layer.setProps".into(), json!({"layer": l.id.0, "blend": m.label()})));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut o = l.opacity * 100.0;
-                    if widgets::value_field(ui, &mut o, 0.0..=100.0, "%", 66.0).changed() {
-                        actions.push(("layer.setProps".into(), json!({"layer": l.id.0, "opacity": o / 100.0})));
+                    let (_, params) = layer_percentage_edit(ui, Some(doc.id), l.id, "opacity", l.opacity, |ui, value| {
+                        widgets::percentage_field(ui, value, 0.0..=100.0, 66.0, opacity_label)
+                    });
+                    if let Some(params) = params {
+                        actions.push(("layer.setProps".into(), params));
                     }
                     label(ui, opacity_label);
                 });
@@ -1360,9 +1400,11 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             crate::layer_filter_ui::locks(ui, &doc, &selection, &mut actions, icons_w);
             ui.add_enabled_ui(!bg, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut f = l.fill_opacity * 100.0;
-                    if widgets::value_field(ui, &mut f, 0.0..=100.0, "%", 66.0).changed() {
-                        actions.push(("layer.setProps".into(), json!({"layer": l.id.0, "fill": f / 100.0})));
+                    let (_, params) = layer_percentage_edit(ui, Some(doc.id), l.id, "fill", l.fill_opacity, |ui, value| {
+                        widgets::percentage_field(ui, value, 0.0..=100.0, 66.0, fill_label)
+                    });
+                    if let Some(params) = params {
+                        actions.push(("layer.setProps".into(), params));
                     }
                     label(ui, fill_label);
                 })
@@ -1386,6 +1428,10 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let footer = 38.0;
     let fill = ui.available_height() > footer + 60.0;
     let rows_h = if fill { ui.available_height() - footer } else { f32::INFINITY };
+    let drag_cancelled = layer_drag_cancelled(&ctx);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        layer_drop::clear_component(&ctx);
+    }
     egui::ScrollArea::vertical()
         .id_salt("layer-rows")
         .max_height(rows_h)
@@ -1395,10 +1441,15 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             let fx_collapsed = app.session.active().map(|d| d.fx_collapsed.clone()).unwrap_or_default();
             let expansions: Vec<_> =
                 rows.iter().map(|(_, layer)| (layer.id.0, !fx_collapsed.contains(&layer.id), crate::smart_ui::expanded(app, layer.id))).collect();
+            // All painted rows and their clipping seams share the same contiguous geometry.
+            ui.spacing_mut().item_spacing.y = 0.0;
             let clipping = crate::layer_row_ui::clipping::begin(ui, &doc, &rows, &expansions);
             let clipping_owns_pointer = clipping.owns_pointer;
             crate::layer_row_ui::begin(ui.ctx());
             let row_actions_start = actions.len();
+            let pointer = ctx.input(|i| i.pointer.interact_pos());
+            let mut first_row = None;
+            let mut hovered_row = None;
             ui.scope(|ui| {
                 if clipping_owns_pointer {
                     // Only this list is suppressed. Preserve its existing painter opacity:
@@ -1416,7 +1467,11 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         filter_context: filtering && board_matches.as_ref().map_or_else(|| !options.matches(l, &kinds, &selection), |ids| !ids.contains(&l.id)),
                     };
                     let top = ui.cursor().top();
-                    layer_row(app, &ctx, ui, &doc, l, depth, row, &mut actions);
+                    let rect = layer_row(app, &ctx, ui, &doc, l, depth, row, &mut actions);
+                    first_row.get_or_insert((l, rect));
+                    if pointer.is_some_and(|p| rect.contains(p) && p.y < rect.bottom()) {
+                        hovered_row = Some((l, rect));
+                    }
                     if reveal == Some(l.id) {
                         crate::layer_reveal::scroll_to_row(ui, top);
                     }
@@ -1430,6 +1485,9 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 actions.truncate(row_actions_start);
             }
             clipping.finish(ui, &doc, &mut actions);
+            if !drag_cancelled && !clipping_owns_pointer {
+                layer_drop::finish(ui, &doc, first_row, hovered_row, filtering || !isolated.is_empty(), &mut actions);
+            }
             // A rename whose row is gone (deleted, filtered out, inside a closed group) ends,
             // committed: nothing else could commit or cancel it.
             if let Some(layer) = crate::layer_row_ui::renaming(ui.ctx())
@@ -1441,13 +1499,13 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         });
     // A layer being dragged can also be dropped on the footer's Delete, New Layer and Group
     // buttons (#736); read the drag before it ends.
-    let drag_cancelled = layer_drag_cancelled(&ctx);
     let footer_drag = ctx.data(|d| d.get_temp::<u64>(egui::Id::new("layer-drag"))).filter(|_| !drag_cancelled).map(|id| {
         let in_selection = selection.iter().any(|s| s.0 == id);
         (id, in_selection)
     });
     // End any layer drag after every row has had a chance to accept the drop.
-    if ctx.input(|i| i.pointer.any_released()) || drag_cancelled {
+    if ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) || drag_cancelled {
+        layer_drop::clear_component(&ctx);
         if drag_cancelled {
             crate::layer_transfer::cancel_panel_drag(&ctx);
         }
@@ -1572,8 +1630,9 @@ fn layers(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         }
         if id.starts_with("layer.newAdjustmentLayer.") || id.starts_with("layer.newFillLayer.") {
             let _ = crate::menus::invoke(app, &ctx, &id, p);
-        } else {
-            let _ = app.run(&id, p);
+        } else if app.run(&id, p).is_ok() && id == "layer.layerMask.copy" {
+            app.ui.mask_target = true;
+            app.ui.vector_mask_target = false;
         }
     }
 }
@@ -1596,7 +1655,7 @@ fn footer_drop(ui: &egui::Ui, button: &egui::Response, drag: Option<(u64, bool)>
     }
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_stroke(button.rect, t.radius_sm, Stroke::new(2.0, t.accent), StrokeKind::Inside);
-    if !ui.ctx().input(|i| i.pointer.any_released()) {
+    if !ui.ctx().input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
         return None;
     }
     Some((command.into(), if in_selection { json!({}) } else { json!({"layer": layer}) }))
@@ -1697,39 +1756,28 @@ fn layer_row(
     depth: usize,
     row: RowSel,
     actions: &mut Vec<(String, Value)>,
-) {
+) -> Rect {
     let selected = row.selected;
     let t = Tokens::get(ctx);
-    // Photoshop's default (medium) thumbnails: 32 pt rows.
-    let row_h = if t.pro { 32.0 } else { 46.0 };
+    let has_subtitle = !t.pro && !matches!(l.content, LayerContent::Raster(_));
+    let row_h = if has_subtitle { 32.0 } else { 26.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
-    layer_drag_and_drop(app, ctx, ui, l, rect, &resp, actions);
-    if resp.drag_started() {
-        crate::layer_transfer::begin_from_panel(app, ctx, l.id);
-    }
     // Rows are painted: name them for screen readers and UI tests.
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &l.name));
     // A row scrolled out of view only keeps its place (#125): a layout's hundreds of rows would
     // otherwise lay out names, icons and thumbnails every frame. Group rows stay whole: their
     // disclosure triangle is a widget (accessibility, scroll-to).
     if !ui.is_rect_visible(rect) && !l.is_group() && !resp.context_menu_opened() && crate::layer_row_ui::renaming(ctx) != Some(l.id.0) {
-        return;
+        return rect;
     }
     let painter = ui.painter_at(rect.expand(1.0));
-    if t.pro {
-        if selected {
-            painter.rect_filled(rect, 0.0, t.row_selected);
-        } else if resp.hovered() {
-            painter.rect_filled(rect, 0.0, t.hover.gamma_multiply(0.5));
-        }
-        // eye column divider + row divider, as in Photoshop
-        painter.line_segment([pos2(rect.left() + 30.0, rect.top()), pos2(rect.left() + 30.0, rect.bottom())], Stroke::new(1.0, t.separator));
-        painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, t.separator));
-    } else if selected {
-        painter.rect_filled(rect, t.radius, t.hover);
-        painter.rect_stroke(rect, t.radius, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
+    if selected {
+        painter.rect_filled(rect, 0.0, if t.pro || t.kind.is_studio() { t.row_selected } else { t.hover });
     } else if resp.hovered() {
-        painter.rect_filled(rect, t.radius, t.hover.gamma_multiply(0.5));
+        painter.rect_filled(rect, 0.0, t.hover.gamma_multiply(0.5));
+    }
+    if t.pro {
+        painter.line_segment([pos2(rect.left() + 30.0, rect.top()), pos2(rect.left() + 30.0, rect.bottom())], Stroke::new(1.0, t.separator));
     }
     // Calculate indentation before painting: the label spans the visibility/indent gutter,
     // and is drawn behind its eye icon without reaching the thumbnail or selection text.
@@ -1738,10 +1786,12 @@ fn layer_row(
         + if l.is_group() { crate::layer_tree_ui::TRIANGLE_W } else { 0.0 }
         + if l.clipped { 12.0 } else { 0.0 }
         + crate::layer_row_ui::reserved_width(l);
-    let ts = crate::mask_thumbs_ui::thumb_size(l, if t.pro { 24.0 } else { 34.0 }, rect.width() - others);
+    let ts = crate::mask_thumbs_ui::thumb_size(l, 22.0, rect.width() - others);
     let fixed = others + ts + 6.0 + crate::mask_thumbs_ui::width(l, ts);
     let indent = crate::layer_row_ui::indent(depth, rect.width(), fixed);
-    let label_rect = crate::layer_row_ui::paint_label(&painter, rect, indent, l.label, &t);
+    let label_rect = crate::layer_row_ui::paint_label(&painter, rect, indent, l.label);
+    let divider_y = rect.top() + 0.5 / ctx.pixels_per_point();
+    painter.hline(rect.x_range(), divider_y, Stroke::new(1.0 / ctx.pixels_per_point(), t.separator));
     let mut x = rect.left() + 6.0;
     let eye = Rect::from_min_size(pos2(x, rect.center().y - 11.0), vec2(22.0, 22.0));
     // The eye takes drags too (so a drag starting on it never reorders the row): dragging down
@@ -1775,6 +1825,9 @@ fn layer_row(
     // Link chains and pixel / vector mask thumbnails (#153).
     let masks = crate::mask_thumbs_ui::paint(app, ctx, ui, &painter, doc, l, &mut x, rect.center().y, ts, actions);
     let mask_rect = masks.thumb(crate::mask_thumbs_ui::MaskKind::Pixel);
+    if resp.drag_started_by(egui::PointerButton::Primary) && !layer_drag_cancelled(ctx) {
+        layer_drop::start(app, ctx, l.id, mask_rect);
+    }
     let vector_rect = masks.thumb(crate::mask_thumbs_ui::MaskKind::Vector);
     // Photoshop frames the targeted thumbnail (pixels, mask or vector mask) of the active layer
     // with corner brackets.
@@ -1810,15 +1863,13 @@ fn layer_row(
     let font = if selected && !t.pro { theme::medium(13.0) } else { egui::FontId::proportional(if t.pro { 12.0 } else { 13.0 }) };
     // Photoshop before 2026 set the Background layer's name in italics; 2026 sets it upright.
     let italic = !t.pro && l.name == "Background" && l.locks.transparency;
-    // Photoshop rows show only the name; the kind sub-label is a Studio-theme addition.
-    let is_pixel = t.pro || matches!(l.content, LayerContent::Raster(_));
     let name_rect = crate::layer_row_ui::truncated(&painter, &l.name, font, name_color, italic, name_right - x).map(|galley| {
-        let text_pos = pos2(x, rect.center().y - galley.size().y / 2.0 - if is_pixel { 0.0 } else { 7.0 });
+        let text_pos = pos2(x, rect.center().y - galley.size().y / 2.0 - if has_subtitle { 7.0 } else { 0.0 });
         let r = Rect::from_min_size(text_pos, galley.size());
         painter.galley(text_pos, galley, name_color);
         r
     });
-    if !is_pixel {
+    if has_subtitle {
         let sub = match &l.content {
             LayerContent::Adjustment(a) => tl!(a.label()).to_string(),
             LayerContent::Group(g) => crate::i18n::trn(crate::i18n::current(), g.children.len() as u64, "Group · {n} layer", "Group · {n} layers"),
@@ -1843,7 +1894,8 @@ fn layer_row(
     // ⌘-click a layer, mask or vector-mask thumbnail loads its transparency / mask / path as a
     // selection (⇧ add, ⌥ subtract, ⇧⌥ intersect) instead of changing the layer selection.
     let thumb_load = resp.clicked().then(|| (ui.input(|i| i.modifiers), resp.interact_pointer_pos())).and_then(|(m, pos)| {
-        let p = pos.filter(|_| m.command)?;
+        // Keep the row divider outside the expanded thumbnail and mask click targets.
+        let p = pos.filter(|p| m.command && p.y > rect.top() && p.y < rect.bottom())?;
         if let Some(kind) = masks.hit(p) {
             return Some(crate::mask_thumbs_ui::load_params(l, kind, m));
         }
@@ -1939,6 +1991,7 @@ fn layer_row(
             }
         });
     }
+    rect
 }
 
 fn draw_layer_thumb(app: &mut PhotocraftApp, ctx: &egui::Context, ui: &egui::Ui, doc: &photocraft_doc::Document, l: &Layer, rect: Rect, selected: bool) {
@@ -2224,6 +2277,25 @@ fn layer_controls(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: &Layer) {
 /// the value. A pointer gesture shares one history key; a later drag gets a fresh key.
 fn layer_opacity_control(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: LayerId, field: &str, label: &str, value: f32) -> egui::Response {
     let document = app.session.active().map(|s| s.doc.id);
+    let (response, params) =
+        layer_percentage_edit(ui, document, layer, field, value, |ui, percent| widgets::slider_row(ui, label, percent, 0.0..=100.0, "%", None));
+    if let Some(params) = params
+        && let Err(error) = app.run("layer.setProps", params)
+    {
+        app.ui.status = error;
+    }
+    response
+}
+
+/// Build the same live layer update for the Properties track and the Layers popup or number input.
+fn layer_percentage_edit(
+    ui: &mut egui::Ui,
+    document: Option<DocId>,
+    layer: LayerId,
+    field: &str,
+    value: f32,
+    control: impl FnOnce(&mut egui::Ui, &mut f32) -> egui::Response,
+) -> (egui::Response, Option<Value>) {
     let scope = (document, layer.0, field);
     let key = ui.id().with(("layer-property-gesture", scope));
     if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -2234,20 +2306,18 @@ fn layer_opacity_control(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: Laye
         ui.data_mut(|d| d.insert_temp(key, frame));
     }
     let mut percent = value * 100.0;
-    let response = ui.push_id(scope, |ui| widgets::slider_row(ui, label, &mut percent, 0.0..=100.0, "%", None)).inner;
-    if response.changed() {
+    let response = ui.push_id(scope, |ui| control(ui, &mut percent)).inner;
+    let params = response.changed().then(|| {
         let mut params = json!({"layer": layer.0, field: percent / 100.0});
         if let Some(frame) = ui.data(|d| d.get_temp::<u64>(key)) {
             params["coalesce"] = json!(format!("{key:?}:{frame}:{field}"));
         }
-        if let Err(error) = app.run("layer.setProps", params) {
-            app.ui.status = error;
-        }
-    }
+        params
+    });
     if !ui.input(|i| i.pointer.any_down()) {
         ui.data_mut(|d| d.remove::<u64>(key));
     }
-    response
+    (response, params)
 }
 
 /// Docked Properties body (Pro theme).
@@ -2411,7 +2481,7 @@ fn brush_tip(p: &egui::Painter, c: egui::Pos2, rad: f32, hardness: f32, color: C
 /// Options-bar Smoothing % (the brush's stroke smoothing; the live stroke and the commit use it).
 fn smoothing_field(ui: &mut egui::Ui, b: &mut photocraft_engine::BrushSettings, width: f32) {
     let mut sm = (b.smoothing.amount * 100.0).round();
-    if widgets::value_field(ui, &mut sm, 0.0..=100.0, "%", width).changed() {
+    if widgets::percentage_field(ui, &mut sm, 0.0..=100.0, width, tl!("Smoothing")).changed() {
         b.smoothing.amount = (sm / 100.0).clamp(0.0, 1.0);
     }
 }
@@ -2459,107 +2529,18 @@ fn brush_preset_chip(app: &mut PhotocraftApp, ui: &mut egui::Ui, b: &mut photocr
     pick
 }
 
-/// Drag a layer row to reorder: drop on the upper/lower half to place above/below, or on the middle
-/// of a group to move into it. Held Alt at drop copies instead. One `layer.moveTo`
-/// command prepares the whole destination in a single undo step.
 fn layer_drag_cancelled(ctx: &egui::Context) -> bool {
     ctx.input(|input| {
         input.key_pressed(egui::Key::Escape)
             || input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false)))
             || !input.focused
-            || (!input.pointer.primary_down() && !input.pointer.any_released())
+            || (!input.pointer.primary_down() && !input.pointer.button_released(egui::PointerButton::Primary))
     })
 }
 
-fn layer_drag_and_drop(
-    app: &PhotocraftApp,
-    ctx: &egui::Context,
-    ui: &egui::Ui,
-    l: &Layer,
-    rect: Rect,
-    resp: &egui::Response,
-    actions: &mut Vec<(String, Value)>,
-) {
-    let t = Tokens::get(ctx);
-    let key = egui::Id::new("layer-drag");
-    let selection_key = key.with("selection");
-    if layer_drag_cancelled(ctx) {
-        ctx.data_mut(|data| {
-            data.remove::<u64>(key);
-            data.remove::<Vec<u64>>(selection_key);
-        });
-        crate::layer_transfer::cancel_panel_drag(ctx);
-        return;
-    }
-    if resp.drag_started() {
-        let layers = app.session.active().filter(|st| st.is_layer_selected(l.id)).map(|st| st.selected_layers()).unwrap_or_else(|| vec![l.id]);
-        ctx.data_mut(|d| {
-            d.insert_temp(key, l.id.0);
-            d.insert_temp(selection_key, layers.iter().map(|id| id.0).collect::<Vec<_>>());
-        });
-    }
-    let Some(dragged) = ctx.data(|d| d.get_temp::<u64>(key)) else { return };
-    let layers = ctx.data(|d| d.get_temp::<Vec<u64>>(selection_key)).unwrap_or_else(|| vec![dragged]);
-    let pointer = ctx.input(|i| i.pointer.interact_pos());
-    let released = ctx.input(|i| i.pointer.any_released());
-    let copy = ctx.input(|i| i.modifiers.alt);
-    if copy {
-        ctx.set_cursor_icon(egui::CursorIcon::Copy);
-    }
-    if dragged == l.id.0 {
-        // Ghost label following the pointer.
-        if let Some(p) = pointer {
-            let label =
-                if layers.len() > 1 { crate::i18n::trn(crate::i18n::current(), layers.len() as u64, "{n} layer", "{n} layers") } else { l.name.clone() };
-            crate::layer_transfer::ghost(ctx, p, &if copy { format!("+ {label}") } else { label });
-        }
-        if !copy {
-            return;
-        }
-    }
-    if !copy && layers.contains(&l.id.0) {
-        return;
-    }
-    let Some(p) = pointer else { return };
-    if !rect.contains(p) {
-        return;
-    }
-    let f = (p.y - rect.top()) / rect.height();
-    let position = if l.is_group() && (0.3..0.7).contains(&f) {
-        "into"
-    } else if f < 0.5 {
-        "above"
-    } else {
-        "below"
-    };
-    // A copy has fresh ids, but disallow dropping an ancestor into its source
-    // subtree too: it is ambiguous and can otherwise repeatedly grow depth.
-    if let Some(state) = app.session.active()
-        && let Some(target) = state.doc.path_of(l.id)
-        && layers
-            .iter()
-            .filter_map(|id| state.doc.path_of(photocraft_doc::LayerId(*id)))
-            .any(|source| target.starts_with(&source) && (target != source || position == "into"))
-    {
-        ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
-        return;
-    }
-    let painter = ui.painter();
-    match position {
-        "into" => {
-            painter.rect_stroke(rect.shrink(1.0), t.radius_sm, Stroke::new(2.0, t.accent), StrokeKind::Inside);
-        }
-        "above" => {
-            painter.line_segment([rect.left_top(), rect.right_top()], Stroke::new(2.0, t.accent));
-        }
-        _ => {
-            painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(2.0, t.accent));
-        }
-    }
-    if released {
-        actions.push(("layer.moveTo".into(), json!({"layers": layers, "target": l.id.0, "position": position, "copy": copy})));
-    }
-}
+#[path = "panels/layer_drop.rs"]
+mod layer_drop;
+pub(crate) use layer_drop::start_filter;
 
 #[cfg(test)]
 #[path = "panels/layer_alt_drag_tests_v75.rs"]

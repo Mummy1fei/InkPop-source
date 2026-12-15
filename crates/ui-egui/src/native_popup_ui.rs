@@ -7,11 +7,16 @@ use egui::{Id, Pos2, Rect, Vec2, ViewportCommand, ViewportId};
 
 use crate::PhotocraftApp;
 
+pub(crate) mod motion;
+mod row_hover;
+pub(crate) use row_hover::RowHover;
+
 #[derive(Clone)]
 struct State {
     key: String,
     position: Pos2,
     room: Rect,
+    source: ViewportId,
     opened: bool,
     seen: u64,
     child: Option<Child>,
@@ -40,6 +45,9 @@ pub(crate) fn warm_layer_context(ctx: &egui::Context) {
         return;
     }
     let id = viewport("layer-context");
+    if motion::is_retiring(ctx, id) {
+        return;
+    }
     let exists = ctx.input(|input| input.raw.viewports.contains_key(&id));
     ctx.show_viewport_deferred(
         id,
@@ -92,7 +100,7 @@ pub(crate) fn close(ctx: &egui::Context) {
             ctx.data_mut(|data| {
                 data.get_temp_mut_or_default::<HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).remove(&id);
             });
-            ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
+            motion::retire(ctx, id);
         }
         ctx.request_repaint();
     }
@@ -103,7 +111,7 @@ pub(crate) fn open(ctx: &egui::Context, key: &str, position: Pos2, frame: u64) {
     close(ctx);
     let origin = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.min)).unwrap_or(Pos2::ZERO);
     let room = popup_room(ctx, origin);
-    let state = State { key: key.to_string(), position: origin + position.to_vec2(), room, opened: false, seen: frame, child: None };
+    let state = State { key: key.to_string(), position: origin + position.to_vec2(), room, source: ctx.viewport_id(), opened: false, seen: frame, child: None };
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
     ctx.request_repaint_of(ViewportId::ROOT);
 }
@@ -150,6 +158,7 @@ pub(crate) fn cleanup(ctx: &egui::Context, frame: u64) {
     if ctx.data(|data| data.get_temp::<State>(state_id())).is_some_and(|state| state.seen < frame) {
         close(ctx);
     }
+    motion::show_exits(ctx);
 }
 
 fn placement(room: Rect, position: Pos2, desired: Vec2) -> (Pos2, Vec2) {
@@ -208,6 +217,7 @@ pub(crate) fn show(
         data.get_temp_mut_or_default::<HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).insert(id, 2);
     });
     let mut dismissed = false;
+    let mut was_focused = false;
     ctx.show_viewport_immediate(id, builder(&state, title, size), |ui, _| {
         if key == "layer-context" && !state.opened && !ctx.embed_viewports() {
             // A parked HWND can retain a press/release from its last invocation.
@@ -221,17 +231,22 @@ pub(crate) fn show(
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
             ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
         }
-        dismissed = ui.input(|input| input.viewport().close_requested() || input.key_pressed(egui::Key::Escape));
+        (dismissed, was_focused) =
+            ui.input(|input| (input.viewport().close_requested() || input.key_pressed(egui::Key::Escape), input.viewport().focused.unwrap_or(input.focused)));
         if !dismissed {
             crate::theme::palette::menu_scope(ui);
-            egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                    .auto_shrink([false, false])
-                    .show_palette(ui, |ui| {
-                        dismissed |= contents(app, ui);
-                    });
+            motion::draw(ui, !state.opened, |ui| {
+                egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                        .auto_shrink([false, false])
+                        .show_palette(ui, |ui| {
+                            dismissed |= egui::menu_motion_scope(ui, id.0, |ui| contents(app, ui));
+                        });
+                });
             });
+        } else {
+            motion::paint_last(ui);
         }
     });
     // Contents may have opened a child. Do not overwrite it with the pre-draw snapshot.
@@ -243,6 +258,9 @@ pub(crate) fn show(
         }
     });
     if dismissed {
+        if was_focused {
+            ctx.send_viewport_cmd_to(state.source, ViewportCommand::Focus);
+        }
         close(ctx);
     }
 }
@@ -268,7 +286,7 @@ pub(crate) fn close_child(ctx: &egui::Context) {
     let Some(mut state) = ctx.data(|data| data.get_temp::<State>(state_id())) else { return };
     if let Some(child) = state.child.take() {
         let id = viewport(&child.key);
-        ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
+        motion::retire(ctx, id);
         ctx.data_mut(|data| {
             data.get_temp_mut_or_default::<HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).remove(&id);
             data.insert_temp(state_id(), state);
@@ -291,27 +309,41 @@ pub(crate) fn show_child(
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).insert(id, 2);
     });
-    let child_state = State { key: child.key.clone(), position: child.position, room: state.room, opened: child.opened, seen: app.frame, child: None };
+    let child_state =
+        State { key: child.key.clone(), position: child.position, room: state.room, source: state.source, opened: child.opened, seen: app.frame, child: None };
     let mut completed = false;
     let mut back = false;
+    let mut was_focused = false;
     ctx.show_viewport_immediate(id, builder(&child_state, title, child.size), |ui, _| {
         app.collect_screenshots(ui.ctx());
         if !child.opened {
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
             ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
         }
-        back = ui.input(|input| input.viewport().close_requested() || input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::ArrowLeft));
+        (back, was_focused) = ui.input(|input| {
+            (
+                input.viewport().close_requested() || input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::ArrowLeft),
+                input.viewport().focused.unwrap_or(input.focused),
+            )
+        });
         if !back {
             crate::theme::palette::menu_scope(ui);
-            egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                    .show_palette(ui, |ui| completed = contents(app, ui));
+            motion::draw(ui, !child.opened, |ui| {
+                egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                        .show_palette(ui, |ui| completed = egui::menu_motion_scope(ui, id.0, |ui| contents(app, ui)));
+                });
             });
+        } else {
+            motion::paint_last(ui);
         }
     });
     if completed {
+        if was_focused {
+            ctx.send_viewport_cmd_to(state.source, ViewportCommand::Focus);
+        }
         close(ctx);
     } else if back {
         close_child(ctx);
@@ -532,6 +564,7 @@ mod tests {
             key: "test".into(),
             position: Pos2::ZERO,
             room: Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0)),
+            source: ViewportId::ROOT,
             opened: false,
             seen: 0,
             child: None,

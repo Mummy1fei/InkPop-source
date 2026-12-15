@@ -946,6 +946,22 @@ pub(crate) fn brush_favorites_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) 
     tool_preset_list(app, ui, true);
 }
 
+/// Reserve the hit target even when the outline is hidden. The label and
+/// star are siblings so a favorite click never also selects a row.
+pub(crate) fn favorite_star(ui: &mut egui::Ui, rect: Rect, id: egui::Id, row: &egui::Response, favorite: bool, hint: &str, name: &str) -> bool {
+    let star = ui.interact(rect, id, Sense::click());
+    star.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), favorite, format!("{hint} · {name}")));
+    if favorite || row.hovered() || star.hovered() || star.is_pointer_button_down_on() {
+        let t = Tokens::get(ui.ctx());
+        if star.hovered() {
+            ui.painter().rect_filled(rect.shrink(2.0), 3.0, t.hover);
+        }
+        let color = if favorite || star.hovered() { t.accent } else { t.icon };
+        crate::icons::paint(ui, rect, if favorite { "star-filled" } else { "star" }, 15.0, color);
+    }
+    star.on_hover_text(hint).clicked()
+}
+
 fn tool_preset_list(app: &mut PhotocraftApp, ui: &mut egui::Ui, favorites_only: bool) {
     let t = Tokens::get(ui.ctx());
     let only = !favorites_only && app.ui.presets_ui.current_tool_only;
@@ -1061,15 +1077,8 @@ fn tool_preset_list(app: &mut PhotocraftApp, ui: &mut egui::Ui, favorites_only: 
                 }
                 if can_star {
                     let star_rect = Rect::from_min_max(pos2(label_rect.right(), row.top()), row.max);
-                    let star = ui.interact(star_rect, row_id.with("star"), Sense::click());
                     let hint = if preset.favorite { tl!("Remove from Brush Favorites") } else { tl!("Add to Brush Favorites") };
-                    star.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, preset.favorite, format!("{hint} · {name}")));
-                    if star.hovered() {
-                        ui.painter().rect_filled(star_rect.shrink(2.0), 3.0, t.hover);
-                    }
-                    let color = if preset.favorite || star.hovered() { t.accent } else { t.icon };
-                    crate::icons::paint(ui, star_rect, if preset.favorite { "star-filled" } else { "star" }, 15.0, color);
-                    if star.on_hover_text(hint).clicked() {
+                    if favorite_star(ui, star_rect, row_id.with("star"), &resp, preset.favorite, hint, name) {
                         action = Some(("tool.presets.edit".into(), json!({"action":"favorite", "preset":name, "favorite":!preset.favorite})));
                     }
                 }

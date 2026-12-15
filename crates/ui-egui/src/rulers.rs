@@ -154,14 +154,15 @@ pub fn finish_drag(app: &mut PhotocraftApp, d: GuideDrag) {
     let orientation = if d.vertical { "vertical" } else { "horizontal" };
     let inside = d.pos >= 0.0 && d.pos <= extent;
     let pos = (d.pos * 1000.0).round() / 1000.0;
-    let _ = match (d.index, inside) {
+    let result = match (d.index, inside) {
         (None, true) => app.run("view.newGuide", json!({"orientation": orientation, "position": pos})),
         (Some(i), true) => app.run("view.moveGuide", json!({"orientation": orientation, "index": i, "position": pos})),
         (Some(i), false) => app.run("view.deleteGuide", json!({"orientation": orientation, "index": i})),
         (None, false) => Ok(serde_json::Value::Null),
     };
-    if d.index.is_none() && inside {
+    if d.index.is_none() && inside && result.is_ok() {
         app.ui.extras.guides = true;
+        crate::prefs_ui::remember_view_settings(app);
     }
 }
 
@@ -327,8 +328,11 @@ mod tests {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
         app.session.execute("file.new", json!({"width": 200, "height": 100})).unwrap();
         app.sync_views();
+        crate::menus::invoke(&mut app, &egui::Context::default(), "view.show.guides", json!({})).unwrap();
+        assert!(!app.session.prefs().view_settings.overlays.guides);
         finish_drag(&mut app, GuideDrag { vertical: true, index: None, pos: 50.0 });
         finish_drag(&mut app, GuideDrag { vertical: false, index: None, pos: 500.0 }); // off canvas: ignored
+        assert!(app.session.prefs().view_settings.overlays.guides, "creating a guide reveals it and saves the changed visibility");
         assert_eq!(app.session.active().unwrap().doc.guides.vertical, vec![50.0]);
         assert!(app.session.active().unwrap().doc.guides.horizontal.is_empty());
         assert_eq!(guide_at(&app, 51.0, 10.0), Some((true, 0)));

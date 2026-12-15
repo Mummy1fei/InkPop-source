@@ -2,6 +2,8 @@
 
 [更新记录 / Changelog](CHANGELOG.md)
 
+[Browse the v148 source](https://github.com/Mummy1fei/InkPop-source/tree/v2.0-v148)
+
 [中文](README.md) · English
 
 InkPop is built on [PhotoCraft v0.5.0](https://github.com/storytold/photocraft/releases/tag/v0.5.0), released on October 8, 2026. Development of InkPop began the following day.
@@ -16,7 +18,7 @@ InkPop is a Windows painting and image editor with familiar Photoshop workflows,
 
 ## Run on Windows
 
-Download the Windows x64 portable ZIP from this repository’s Releases page. Extract the entire archive and run InkPop.exe. For pen pressure, manually add that executable to the application settings in your tablet driver, then start InkPop and test a brush stroke.
+[Download the Windows x64 portable ZIP](https://github.com/Mummy1fei/InkPop/releases/download/v2.0-v148/InkPop-V2.0-v148.zip). Extract the entire archive and run InkPop.exe. For pen pressure, manually add that executable to the application settings in your tablet driver, then start InkPop and test a brush stroke.
 
 ## Source and use
 
@@ -34,7 +36,7 @@ The checkout includes the patched windowing crates, UI assets, translations, fon
 
 ## Assemble the portable release
 
-Extract the InkPop v125 Windows portable release to a directory such as `runtime`. From the source checkout, use Python 3.11 or newer to combine the freshly built desktop and CLI executables with the verified runtime files
+Extract the InkPop v148 Windows portable release to a directory such as `runtime`. From the source checkout, use Python 3.11 or newer to combine the freshly built desktop and CLI executables with the verified runtime files
 
 ```powershell
 python packaging/windows/build-public-zip.py --release-dir target/release --runtime-dir runtime --output InkPop-Windows-x64.zip

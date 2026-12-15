@@ -1,7 +1,7 @@
 //! Font database: bundled fonts (always available, also on the web), the optional craft-fonts
 //! Japanese fonts ([`crate::craft_fonts`], when built with `CRAFT_FONTS_DIR`), optional system
-//! fonts found by scanning the platform font directories (no fontconfig), user-registered font
-//! data, and PostScript-name lookup for PSD import.
+//! fonts from platform font directories and the Windows font registry, user-registered font data,
+//! and PostScript-name lookup for PSD import.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -64,6 +64,66 @@ pub struct FaceInfo {
     pub axes: Vec<(String, f32, f32, f32)>,
 }
 
+/// Names supplied by a font family. Only the canonical name identifies the family in documents.
+#[derive(Clone, Debug)]
+pub struct FontFamilyNames {
+    pub canonical: String,
+    aliases: Vec<FamilyAlias>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FamilyAlias {
+    language: String,
+    name: String,
+}
+
+impl FontFamilyNames {
+    /// Font-authored label in the requested UI language, falling back to the canonical name.
+    pub fn display_name(&self, locale: &str) -> &str {
+        let locale = locale.to_ascii_lowercase();
+        let mut best = (0, self.canonical.as_str());
+        for alias in &self.aliases {
+            let rank = language_match(&locale, &alias.language);
+            if rank > best.0 {
+                best = (rank, &alias.name);
+            }
+        }
+        best.1
+    }
+
+    /// Alternate names from all faces and languages, for search.
+    pub fn aliases(&self) -> impl Iterator<Item = &str> {
+        self.aliases.iter().map(|alias| alias.name.as_str())
+    }
+}
+
+fn language_match(locale: &str, language: &str) -> u8 {
+    let (locale_base, _) = locale.split_once('-').unwrap_or((locale, ""));
+    let (language_base, _) = language.split_once('-').unwrap_or((language, ""));
+    if locale_base == "en" || language.is_empty() || locale_base != language_base {
+        return 0;
+    }
+    if locale == language {
+        return 4;
+    }
+    if locale_base == "zh" {
+        let script = |tag: &str| {
+            tag.split('-').skip(1).find_map(|part| match part {
+                "hans" | "cn" | "sg" | "my" => Some(false),
+                "hant" | "tw" | "hk" | "mo" => Some(true),
+                _ => None,
+            })
+        };
+        match (script(locale), script(language)) {
+            (Some(a), Some(b)) if a == b => 3,
+            (_, None) => 2,
+            _ => 1,
+        }
+    } else {
+        1
+    }
+}
+
 /// Result of a PostScript-name lookup.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedFont {
@@ -117,8 +177,8 @@ impl FontDb {
         db
     }
 
-    /// Scans the platform font directories (once). Font files are memory-mapped lazily by
-    /// fontique when a face is first used.
+    /// Loads installed font paths once. Fontique memory-maps the files for rendering when a face
+    /// is first used.
     pub fn load_system_fonts(&mut self) {
         if self.system_loaded {
             return;
@@ -130,6 +190,13 @@ impl FontDb {
             let mut files = Vec::new();
             for d in system_font_dirs() {
                 collect_font_files(&d, 0, &mut files);
+            }
+            #[cfg(target_os = "windows")]
+            {
+                // Local files normally live in the font directories, but Windows also accepts
+                // registrations pointing directly to files in other folders.
+                let mut seen: std::collections::HashSet<_> = files.iter().map(|path| path.as_os_str().to_ascii_lowercase()).collect();
+                files.extend(windows_registered_font_files().filter(|path| seen.insert(path.as_os_str().to_ascii_lowercase())));
             }
             // PingFang (the macOS Chinese UI font) lives outside the font folders.
             if cfg!(target_os = "macos") {
@@ -204,6 +271,41 @@ impl FontDb {
         v.sort_by_key(|s| s.to_lowercase());
         v.dedup();
         v
+    }
+
+    /// Family display names from OpenType typographic and legacy family records. This catalog is
+    /// separate from font resolution and has no effect on shaping or PostScript-name lookup.
+    pub fn family_names(&mut self) -> Vec<FontFamilyNames> {
+        self.families()
+            .into_iter()
+            .map(|canonical| {
+                let mut aliases = Vec::new();
+                if let Some(family) = self.fcx.collection.family_by_name(&canonical) {
+                    // Use the default face first so display names stay consistent across styles.
+                    let default = family.default_font_index();
+                    let faces = family.fonts();
+                    for face in faces.get(default).into_iter().chain(faces.iter().enumerate().filter_map(|(i, face)| (i != default).then_some(face))) {
+                        // Keep only names. Avoid pinning every installed font in the shaping cache.
+                        let Some(blob) = face.load(None) else { continue };
+                        let Ok(font) = skrifa::FontRef::from_index(blob.as_ref(), face.index()) else { continue };
+                        for id in [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME] {
+                            for record in font.localized_strings(id) {
+                                let name = record.to_string();
+                                if name.trim().is_empty() || is_hidden_family(&name) {
+                                    continue;
+                                }
+                                let language = record.language().unwrap_or_default().to_ascii_lowercase();
+                                let alias = FamilyAlias { language, name };
+                                if !aliases.contains(&alias) {
+                                    aliases.push(alias);
+                                }
+                            }
+                        }
+                    }
+                }
+                FontFamilyNames { canonical, aliases }
+            })
+            .collect()
     }
 
     pub fn has_family(&mut self, name: &str) -> bool {
@@ -343,9 +445,81 @@ fn collect_font_files(dir: &std::path::Path, depth: u32, out: &mut Vec<std::path
             if depth < 8 {
                 collect_font_files(&p, depth + 1, out);
             }
-        } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc" | "otc")) {
+        } else if supported_font_file(&p) {
             out.push(p);
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn supported_font_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|x| x.to_str()).is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc" | "otc"))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_font_path() -> std::path::PathBuf {
+    std::env::var_os("WINDIR")
+        .or_else(|| std::env::var_os("SystemRoot"))
+        .map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from)
+        .join("Fonts")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_user_font_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|root| std::path::PathBuf::from(root).join(r"AppData\Local")))
+        .map(|local| local.join(r"Microsoft\Windows\Fonts"))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_registered_font_files() -> impl Iterator<Item = std::path::PathBuf> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    const FONTS_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
+    [(LOCAL_MACHINE, Some(windows_font_path())), (CURRENT_USER, windows_user_font_path())].into_iter().flat_map(|(root, directory)| {
+        let paths = root
+            .open(FONTS_KEY)
+            .and_then(|key| Ok(key.values()?.filter_map(|(_, value)| registry_font_path(&value, directory.as_deref())).collect::<Vec<_>>()));
+        paths.unwrap_or_default()
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn registry_font_path(value: &windows_registry::Value, directory: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use windows_registry::Type;
+    let wide = value.as_wide();
+    let path = wide.split(|value| *value == 0).next()?;
+    let path = match value.ty() {
+        Type::String => OsString::from_wide(path),
+        Type::ExpandString => {
+            let text = String::from_utf16(path).ok()?;
+            let parts = text.split('%');
+            if parts.clone().count().is_multiple_of(2) {
+                return None;
+            }
+            let mut result = OsString::new();
+            for (index, part) in parts.enumerate() {
+                if index % 2 == 0 {
+                    result.push(part);
+                } else {
+                    result.push(std::env::var_os(part)?);
+                }
+            }
+            result
+        }
+        _ => return None,
+    };
+    let path = PathBuf::from(path);
+    if !supported_font_file(&path) {
+        return None;
+    }
+    if path.is_absolute() {
+        Some(path)
+    } else if path.file_name() == Some(path.as_os_str()) {
+        Some(directory?.join(path))
+    } else {
+        None
     }
 }
 
@@ -360,13 +534,7 @@ fn system_font_dirs() -> Vec<std::path::PathBuf> {
         if let Some(h) = &home {
             v.push(h.join("Library/Fonts"));
         }
-    } else if cfg!(target_os = "windows") {
-        let windir = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
-        v.push(windir.join("Fonts"));
-        if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-            v.push(PathBuf::from(l).join("Microsoft\\Windows\\Fonts"));
-        }
-    } else {
+    } else if !cfg!(target_os = "windows") {
         v.push(PathBuf::from("/usr/share/fonts"));
         v.push(PathBuf::from("/usr/local/share/fonts"));
         // Inside a Flatpak sandbox the host's system and per-user fonts are mounted here
@@ -381,6 +549,11 @@ fn system_font_dirs() -> Vec<std::path::PathBuf> {
             v.push(h.join(".fonts"));
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        v.push(windows_font_path());
+        v.extend(windows_user_font_path());
+    }
     v
 }
 
@@ -392,6 +565,63 @@ pub fn is_hidden_family(name: &str) -> bool {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn family_names_match_requested_chinese_script_and_fall_back_to_the_canonical_id() {
+        use super::{FamilyAlias, FontFamilyNames};
+
+        let family = FontFamilyNames {
+            canonical: "Example".into(),
+            aliases: [("zh-tw", "傳統字體"), ("zh-cn", "简体字体"), ("en-us", "Example")]
+                .into_iter()
+                .map(|(language, name)| FamilyAlias { language: language.into(), name: name.into() })
+                .collect(),
+        };
+        assert_eq!(family.display_name("zh-Hans"), "简体字体");
+        assert_eq!(family.display_name("zh-Hant"), "傳統字體");
+        assert_eq!(family.display_name("en"), "Example");
+        assert_eq!(family.display_name("ja"), "Example");
+        assert_eq!(family.canonical, "Example");
+        assert!(family.aliases().any(|name| name == "傳統字體"));
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn installed_simsun_keeps_its_render_id_and_exposes_its_font_authored_chinese_name() {
+        let mut fonts = super::FontDb::with_system_fonts();
+        if !fonts.has_family("SimSun") {
+            return;
+        }
+        let canonical = fonts.families();
+        let resolved = fonts.resolve_postscript("SimSun");
+        let catalog = fonts.family_names();
+        let family = catalog.iter().find(|font| font.canonical == "SimSun").expect("canonical SimSun in the catalog");
+        assert_eq!(family.display_name("zh-Hans"), "宋体");
+        assert_eq!(family.display_name("en"), "SimSun");
+        assert_eq!(fonts.families(), canonical);
+        assert_eq!(fonts.resolve_postscript("SimSun"), resolved);
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn installed_font_registrations_resolve_local_filenames_and_external_paths() {
+        use std::path::Path;
+        use windows_registry::Value;
+
+        let system = Path::new(r"C:\Windows\Fonts");
+        let user = Path::new(r"C:\Users\test\AppData\Local\Microsoft\Windows\Fonts");
+        for (record, directory, expected) in [
+            ("ARIAL.TTF", Some(system), Some(system.join("ARIAL.TTF"))),
+            ("我的字体.otf", Some(user), Some(user.join("我的字体.otf"))),
+            (r"D:\Custom\字库.ttc", None, Some(Path::new(r"D:\Custom\字库.ttc").to_path_buf())),
+            ("absent-directory.ttf", None, None),
+            (r"..\relative.ttf", Some(system), None),
+            ("vgaoem.fon", Some(system), None),
+        ] {
+            assert_eq!(super::registry_font_path(&Value::from(record), directory), expected, "{record}");
+        }
+        assert_eq!(super::registry_font_path(&Value::from(32_u32), Some(system)), None);
+    }
+
     #[test]
     fn hidden_families_sort_last_and_are_not_listed() {
         assert!(super::is_hidden_family(".Hiragino Kaku Gothic Interface"));

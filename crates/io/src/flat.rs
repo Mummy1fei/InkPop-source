@@ -79,11 +79,10 @@ pub(crate) fn image_to_document(name: &str, img: &Image) -> Result<ImportResult,
         // Converted a band of rows at a time: no second full-size copy of the image.
         let row = img.data().len() / (h.max(1) as usize);
         let band = (BAND_BYTES / row.max(1)).max(1);
-        for (i, rows) in img.data().chunks(row.max(1) * band).enumerate() {
-            let n = (rows.len() / row.max(1)) as u32;
-            let part = Image::from_raw(w, n, img.layout(), img.sample_type(), rows.to_vec())?.convert(target_layout, csample);
-            let y0 = (i * band) as i32;
-            s.write_interleaved(Rect::new(0, y0, w as i32, y0 + n as i32), part.data());
+        for y0 in (0..h).step_by(band) {
+            let y1 = y0.saturating_add(band as u32).min(h);
+            let part = img.convert_rows(y0..y1, target_layout, csample)?;
+            s.write_interleaved(Rect::new(0, y0 as i32, w as i32, y1 as i32), &part);
         }
     }
     s.prune();

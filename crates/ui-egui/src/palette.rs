@@ -140,10 +140,12 @@ fn contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Option<St
     if hits.is_empty() {
         ui.label(RichText::new(tl!("No matching commands")).color(t.text_faint));
     }
+    let mut hover = crate::native_popup_ui::RowHover::new(ui);
     for (i, (_, id, label, detail, enabled)) in hits.iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-        if i == sel || resp.hovered() {
-            ui.painter().rect_filled(rect, t.radius_sm, if i == sel { t.accent_soft } else { t.hover });
+        hover.row(&resp, rect, *enabled);
+        if i == sel {
+            ui.painter().rect_filled(rect, t.radius_sm, t.accent_soft);
         }
         let color = if *enabled { t.text } else { t.text_faint };
         ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, theme::medium(13.0), color);
@@ -154,6 +156,7 @@ fn contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Option<St
             run = Some(id.clone());
         }
     }
+    hover.paint(ui, qid.with(&q), t.radius_sm, t.hover);
     if enter && let Some(h) = hits.get(sel).filter(|h| h.4) {
         run = Some(h.1.clone());
         // dialogs::show runs later in the same frame and would read this Enter as

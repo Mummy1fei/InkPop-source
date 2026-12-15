@@ -303,6 +303,92 @@ fn size_drag_is_live_and_one_history_step_per_drag() {
     assert_eq!(size_at(h.state(), id, 0), 20.0);
 }
 
+#[test]
+fn size_presets_and_custom_point_input_share_the_active_text_style() {
+    use egui::accesskit::Role;
+    let mut app = new_app();
+    let id = LayerId(app.run("type.create", json!({"text": "Hello", "size": 20})).unwrap()["layer"].as_u64().unwrap());
+    let mut h = Harness::builder().with_size(vec2(900.0, 600.0)).build_ui_state(
+        |ui, app: &mut PhotocraftApp| {
+            if !ui.ctx().fonts(|fonts| fonts.families().contains(&egui::FontFamily::Name("semibold".into()))) {
+                return;
+            }
+            ui.horizontal(|ui| super::options_bar(app, ui));
+            ui.allocate_ui(vec2(300.0, 310.0), |ui| {
+                ui.set_max_width(300.0);
+                super::character_panel(app, ui, false);
+            });
+        },
+        app,
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::StudioLight);
+    h.run_steps(3);
+    let trigger = crate::i18n::fmt(tl!("{name} options"), &[("name", tl!("Font size"))]);
+    let steps = h.state().session.active().unwrap().history.entries().len();
+    h.get_all_by_label(&trigger).next().expect("top font-size dropdown").click();
+    h.run_steps(3);
+    h.get_by_label("14 pt").click();
+    h.run_steps(3);
+    assert_eq!(size_at(h.state(), id, 0), 14.0);
+    assert_eq!(h.state().session.active().unwrap().history.entries().len(), steps + 1);
+    assert!(h.query_by_label("14 pt").is_none(), "selecting a preset closes its list");
+
+    h.get_all_by_label(&trigger).nth(1).expect("Character font-size dropdown").click();
+    h.run_steps(3);
+    h.get_by_label("10 pt").click();
+    h.run_steps(3);
+    assert_eq!(size_at(h.state(), id, 0), 10.0);
+    assert_eq!(h.state().session.active().unwrap().history.entries().len(), steps + 2);
+
+    let field = h.get_all_by_role(Role::SpinButton).next().expect("top custom font-size input");
+    assert_eq!(field.value().as_deref(), Some("10"));
+    field.click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("33.5".into()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(size_at(h.state(), id, 0), 33.5);
+    assert_eq!(h.state().ui.tool_options.type_size, 33.5);
+    assert_eq!(h.get_all_by_role(Role::SpinButton).nth(1).expect("Character custom font-size input").value().as_deref(), Some("33.5"));
+}
+
+#[test]
+fn clicking_into_font_search_keeps_the_list_open_until_selection() {
+    use egui::accesskit::Role;
+
+    let mut h = Harness::builder().with_size(vec2(360.0, 500.0)).build_ui_state(
+        |ui, family: &mut String| {
+            super::family_picker(ui, "test-font", family, 170.0, 330.0);
+        },
+        String::from("Inter"),
+    );
+    let family = h.get_by_role(Role::ComboBox);
+    assert_eq!(family.value().as_deref(), Some("Inter"));
+    family.click();
+    h.run_steps(3);
+    h.get_by_role(Role::TextInput).click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("jetbrains".into()));
+    h.run_steps(3);
+    h.get_by_label("JetBrains Mono").click();
+    h.run_steps(3);
+    assert_eq!(h.state(), "JetBrains Mono");
+    assert!(h.query_by_role(Role::TextInput).is_none());
+}
+
+#[test]
+fn imported_family_display_prefers_exact_names_and_only_recovers_unique_spacing() {
+    let make = |canonical: &str, label: &str| super::FamilyMenuEntry { canonical: canonical.into(), label: label.into(), search_names: Vec::new() };
+    let mut menu = vec![make("Microsoft YaHei", "微软雅黑"), make("SimSun", "宋体")];
+    let label = |menu: &[super::FamilyMenuEntry], name| super::selected_family(menu, name).map(|entry| entry.label.clone());
+    assert_eq!(label(&menu, "microsoft yahei").as_deref(), Some("微软雅黑"));
+    assert_eq!(label(&menu, "Microsoft Ya Hei").as_deref(), Some("微软雅黑"));
+    assert!(label(&menu, "MicrosoftYa-Hei").is_none());
+    menu.push(make("MicrosoftYa Hei", "另一种字体"));
+    assert_eq!(label(&menu, "Microsoft YaHei").as_deref(), Some("微软雅黑"));
+    assert!(label(&menu, "Microsoft Ya Hei").is_none());
+}
+
 /// A point inside glyph `i` of vertical type: `f` of the way down its advance, right of the
 /// column's centre line.
 fn vglyph(h: &mut Harness<'static, PhotocraftApp>, id: LayerId, i: usize, f: f32) -> Pos2 {

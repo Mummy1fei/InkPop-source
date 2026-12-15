@@ -249,7 +249,7 @@ fn opacity_preview_does_not_follow_another_document_with_same_layer_id_v77() {
     assert!(h.state().app.gradient.panel.is_none());
     assert_eq!(
         h.query_all_by_role(egui::accesskit::Role::SpinButton).next().unwrap().value().as_deref(),
-        Some("30"),
+        Some("30%"),
         "number reads the document value rather than a stale preview cache"
     );
 }
@@ -310,7 +310,7 @@ fn typed_stop_opacity_survives_hidden_panel_and_same_document_layer_switch_v77()
     assert_eq!(h.state().app.session.active().unwrap().history.past_len(), before + 1);
     h.state_mut().app.session.select_layer(gradient).unwrap();
     h.run_steps(3);
-    assert_eq!(h.query_all_by_role(egui::accesskit::Role::SpinButton).next().unwrap().value().as_deref(), Some("25"));
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::SpinButton).next().unwrap().value().as_deref(), Some("25%"));
     type_opacity_without_enter(&mut h, "55");
     assert!((opacity_stops(&h)[0].1 - 0.55).abs() < 1e-5);
     assert_eq!(h.state().app.session.active().unwrap().history.past_len(), before + 2);

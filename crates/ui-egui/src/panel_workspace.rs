@@ -25,7 +25,7 @@ pub struct Container {
     pub size: [f32; 2],
     pub height: f32,
     pub collapsed: bool,
-    /// Minimize the floating host without changing individual cards.
+    /// Retract the floating host to the right rail without changing individual cards.
     pub minimized: bool,
     pub closed: bool,
     /// Studio's default Properties card is shown only for adjustment/fill layers.
@@ -278,6 +278,7 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, c: &Container) {
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(("container-scroll", c.id, tab.group, tab.index))
+                    .animate_scroll_bar_visibility(tab.group != Group::Properties || tab.index != 0)
                     .max_height(height)
                     .auto_shrink([false, false])
                     .show_palette(ui, |ui| crate::panels::dock_body(app, ui, tab.group, tab.index));
@@ -494,21 +495,41 @@ fn stack_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, members: &[Container])
 fn compact_host(app: &PhotocraftApp, root: &Container) -> bool {
     root.floating
         && root.stack.is_none()
-        && (root.minimized
-            || (root.collapsed
-                && !root.closed
-                && root.favorites_only()
-                && app.ui.panels.brush_favorites
-                && !app.ui.dock.containers.iter().any(|c| c.stack == Some(root.id))))
+        && !root.minimized
+        && root.collapsed
+        && !root.closed
+        && root.favorites_only()
+        && app.ui.panels.brush_favorites
+        && !app.ui.dock.containers.iter().any(|c| c.stack == Some(root.id))
 }
 
 pub(super) fn floating_host_visible(app: &PhotocraftApp, root: u64) -> bool {
-    app.ui.dock.containers.iter().any(|c| c.id == root && c.floating && c.stack.is_none())
+    app.ui.dock.containers.iter().any(|c| c.id == root && c.floating && c.stack.is_none() && !c.minimized)
         && app.ui.dock.containers.iter().any(|c| {
             (c.id == root || c.stack == Some(root))
                 && (!c.collapsed || (c.id == root && c.favorites_only() && compact_host(app, c)))
                 && !visible(app, c).is_empty()
         })
+}
+
+/// Use the same selected tab as the caption for each restorable floating host.
+pub(crate) fn minimized_hosts(app: &PhotocraftApp) -> impl Iterator<Item = (u64, Tab)> + '_ {
+    app.ui.dock.containers.iter().filter(|c| c.floating && c.stack.is_none() && c.minimized).filter_map(|root| {
+        let tab = app
+            .ui
+            .dock
+            .containers
+            .iter()
+            .filter(|c| (c.id == root.id || c.stack == Some(root.id)) && !c.closed && !c.collapsed)
+            .filter_map(|c| {
+                // Automatic Properties retracts even if the active layer changes while minimized.
+                let tabs: Vec<_> = c.tabs.iter().filter(|t| t.group.shown(&app.ui.panels)).collect();
+                tabs.get(c.selected.min(tabs.len().saturating_sub(1))).map(|tab| (c.id != root.id, **tab))
+            })
+            .min_by_key(|(member, _)| *member)
+            .map(|(_, tab)| tab)?;
+        Some((root.id, tab))
+    })
 }
 
 const PANEL_ICON_SIZE: f32 = 40.0;
@@ -547,7 +568,15 @@ fn embedded_icon(ctx: &egui::Context, root: &Container, epoch: u64, locked: bool
         .inner
 }
 
-fn restore_host(app: &mut PhotocraftApp, root: u64) {
+pub(crate) fn restore_host(app: &mut PhotocraftApp, root: u64) {
+    let minimized_tab = minimized_hosts(app).find_map(|(id, tab)| (id == root).then_some(tab));
+    if let Some(tab) = minimized_tab {
+        for c in &mut app.ui.dock.containers {
+            if (c.id == root || c.stack == Some(root)) && c.tabs.contains(&tab) {
+                c.auto_properties = false;
+            }
+        }
+    }
     if let Some(c) = app.ui.dock.containers.iter_mut().find(|c| c.id == root) {
         if !c.minimized && c.favorites_only() {
             c.collapsed = false;
@@ -875,10 +904,11 @@ mod tests {
         app.ui.dock.containers = vec![root.clone(), member.clone()];
         let json = serde_json::to_value(&app.ui.dock).unwrap();
         app.ui.dock = serde_json::from_value(json).unwrap();
-        let icon = native::active_viewport(&app, 91).unwrap();
+        assert_eq!(native::active_viewport(&app, 91), None);
+        assert_eq!(minimized_hosts(&app).collect::<Vec<_>>(), vec![(90, Tab { group: Group::Layers, index: 2 })]);
         assert!(!crate::dock::rail_active(&app, Group::Layers, false));
-        restore_host(&mut app, root.id);
-        assert_ne!(native::active_viewport(&app, 91), Some(icon));
+        crate::dock::rail_click(&mut app, Group::Layers, false);
+        assert!(native::active_viewport(&app, 91).is_some());
         assert_eq!(app.ui.dock.containers[0], Container { minimized: false, ..root });
         assert_eq!(app.ui.dock.containers[1], member);
         app.ui.dock.containers[0].minimized = true;

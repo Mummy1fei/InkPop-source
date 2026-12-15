@@ -144,7 +144,8 @@ pub fn show_picker(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let id = egui::Id::new("canvas-brush-picker");
     let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(324.0, 480.0), |r| r.size());
     let pos = egui::pos2(x.min(screen.right() - size.x).max(screen.left()), y.min(screen.bottom() - size.y).max(screen.top()));
-    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+    let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+        egui::Popup::animate_menu_area(ui);
         let before = app.session.tools.brush.clone();
         let mut b = before.clone();
         let pick = egui::Frame::popup(ui.style())

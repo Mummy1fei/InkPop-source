@@ -157,6 +157,8 @@ pub fn raw_params(cmd: &str, p: &Value) -> Result<CameraRaw> {
     // LUTs have no legacy malformed representation; validate on replay as well as new edits.
     cr.color_lookup.validate().map_err(|e| bad(cmd, e))?;
     cr.color_spaces.validate().map_err(|e| bad(cmd, e))?;
+    cr.validate_optics().map_err(|e| bad(cmd, e))?;
+    cr.validate_film().map_err(|e| bad(cmd, e))?;
     Ok(cr)
 }
 
@@ -179,13 +181,14 @@ pub fn camera_raw_surface(surf: &Surface, area: Rect, p: &CameraRaw) -> Surface 
     let mut px = rgba_region(surf, area);
     camera_raw::develop(&mut px, w, h, p, fmt.sample == SampleType::F32);
     let n = fmt.channels();
-    let orig = surf.read_region(area);
+    let original = (fmt.alpha && p.optics_distortion == 0.0).then(|| surf.read_region(area));
     let mut data = vec![0.0f32; w * h * n];
     for (i, (q, o)) in px.iter().zip(data.chunks_exact_mut(n)).enumerate() {
         from_rgba_into(&fmt, *q, o);
-        if fmt.alpha {
-            // Alpha is untouched.
-            o[n - 1] = orig[i * n + n - 1];
+        if let Some(original) = &original {
+            // Geometry resamples alpha along with RGB. Other stages keep the
+            // original stored alpha without a round trip through RGBA.
+            o[n - 1] = original[i * n + n - 1];
         }
     }
     let mut out = surf.clone();
@@ -236,6 +239,7 @@ pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) 
         RAW => {
             let params = raw_params(id, params).ok()?;
             params.color_spaces.validate_depth(surf.format().sample == SampleType::F32).ok()?;
+            params.validate_film_depth(surf.format().sample == SampleType::F32).ok()?;
             Some(camera_raw_surface(surf, canvas, &params))
         }
         _ => None,
@@ -442,7 +446,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Camera Raw Filter…",
             menu: &["Filter"],
             shortcut: Some("Cmd+Shift+A"),
-            params: r##"{"temperature":-100..100=0,"tint":-100..100=0,"exposure":-5..5=0,"contrast":-100..100=0,"highlights":-100..100=0,"shadows":-100..100=0,"whites":-100..100=0,"blacks":-100..100=0,"texture":-100..100=0,"clarity":-100..100=0,"dehaze":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=0,"curveHighlights":-100..100=0,"curveLights":-100..100=0,"curveDarks":-100..100=0,"curveShadows":-100..100=0,"curveSplits":[25,50,75],"pointCurve":[[in,out]],"pointCurveRed":[[in,out]],"pointCurveGreen":[[in,out]],"pointCurveBlue":[[in,out]],"hslHue":[8],"hslSat":[8],"hslLum":[8],"gradeShadows":{"hue":deg,"sat":0..100,"lum":-100..100},"gradeMidtones":{},"gradeHighlights":{},"gradeGlobal":{},"gradeBlending":0..100=50,"gradeBalance":-100..100=0,"sharpenAmount":0..150=0,"sharpenRadius":0.5..3=1,"sharpenDetail":0..100=25,"sharpenMasking":0..100=0,"noiseLuminance":0..100=0,"noiseLuminanceDetail":0..100=50,"noiseColor":0..100=0,"noiseColorDetail":0..100=50,"grainAmount":0..100=0,"grainSize":0..100=25,"grainRoughness":0..100=50,"vignetteAmount":-100..100=0,"vignetteMidpoint":0..100=50,"vignetteRoundness":-100..100=0,"vignetteFeather":0..100=50,"vignetteHighlights":0..100=0,"vignetteStyle":"highlightPriority|colorPriority|paintOverlay","seed":u32=0,"colorLookup":{},"colorSpaces":{"working":"document|srgb|displayP3|adobeRgb|proPhotoRgb","output":"document|srgb|displayP3|adobeRgb|proPhotoRgb","sourceProfile":"resolved embedded context"}}"##,
+            params: r##"{"temperature":-100..100=0,"tint":-100..100=0,"exposure":-5..5=0,"contrast":-100..100=0,"highlights":-100..100=0,"shadows":-100..100=0,"whites":-100..100=0,"blacks":-100..100=0,"texture":-100..100=0,"clarity":-100..100=0,"dehaze":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=0,"curveHighlights":-100..100=0,"curveLights":-100..100=0,"curveDarks":-100..100=0,"curveShadows":-100..100=0,"curveSplits":[25,50,75],"pointCurve":[[in,out]],"pointCurveRed":[[in,out]],"pointCurveGreen":[[in,out]],"pointCurveBlue":[[in,out]],"hslHue":[8],"hslSat":[8],"hslLum":[8],"gradeShadows":{"hue":deg,"sat":0..100,"lum":-100..100},"gradeMidtones":{},"gradeHighlights":{},"gradeGlobal":{},"gradeBlending":0..100=50,"gradeBalance":-100..100=0,"sharpenAmount":0..150=0,"sharpenRadius":0.5..3=1,"sharpenDetail":0..100=25,"sharpenMasking":0..100=0,"noiseLuminance":0..100=0,"noiseLuminanceDetail":0..100=50,"noiseColor":0..100=0,"noiseColorDetail":0..100=50,"grainAmount":0..100=0,"grainSize":0..100=25,"grainRoughness":0..100=50,"vignetteAmount":-100..100=0,"vignetteMidpoint":0..100=50,"vignetteRoundness":-100..100=0,"vignetteFeather":0..100=50,"vignetteHighlights":0..100=0,"vignetteStyle":"highlightPriority|colorPriority|paintOverlay","opticsDistortion":-100..100=0,"opticsVignette":-100..100=0,"filmColorShift":-100..100=0,"filmHalation":0..100=0,"lensBloom":0..100=0,"lensStreak":0..100=0,"glowRadius":1..100=24,"glowThreshold":0..100=70,"lensBlurEnabled":false,"lensBlurAmount":0..100=40,"lensBlurFocusX":0..100=50,"lensBlurFocusY":0..100=50,"lensBlurFocusRange":0..100=25,"lensBlurBokeh":"circle|hexagon|octagon","lensBlurHighlights":0..100=0,"filmSimulation":"none|acros100|aerochrome1443|aerocolor2460|agfachrome100|agfachrome200|agfachrome50|astia100f|c200|cinestill400d|cinestill800t|delta3200|doublex5222|ektachromee100|ektar100|eterna500|eternavivid500|f64d|fp4plus125|gold200|hp5plus400|infraredcolor|instaxmini|instaxwide|kodachrome200|kodachrome25|kodachrome64|kodacolor100|lomochromemetropolis|lomochromepurple|lomochrometurquoise|lomocolor100|phoenix200|portra400|pro160ns|pro400h|provia100F|reala100|reala500d|superia200|superia400|tmax100|trix400|ultramax400|velvia50|verita200d|vision250d|vision500t","filmSimulationAmount":0..100=100,"filmToneAmount":0..100=100,"filmColorAmount":0..100=100,"filmFade":0..100=0,"filmWarmth":-100..100=0,"filmHighlightSoftness":0..100=0,"seed":u32=0,"colorLookup":{},"colorSpaces":{"working":"document|srgb|displayP3|adobeRgb|proPhotoRgb","output":"document|srgb|displayP3|adobeRgb|proPhotoRgb","sourceProfile":"resolved embedded context"}}"##,
             enabled: raw_enabled,
             run: camera_raw_cmd,
             journal: true,
@@ -486,6 +490,86 @@ mod tests {
     fn active_px(s: &Session, x: i32, y: i32) -> [f32; 4] {
         let d = s.active().unwrap();
         d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().rgba(x, y)
+    }
+
+    #[test]
+    fn camera_raw_optics_command_validates_and_commits_geometry() {
+        let mut s = session(16);
+        for invalid in [json!({"lensBlurFocusRange":101}), json!({"lensBlurBokeh":"unrecognized"}), json!({"opticsDistortion":-1000})] {
+            assert!(s.execute(RAW, invalid).is_err());
+        }
+        let before = active_px(&s, 12, 15);
+        let settings = json!({"opticsDistortion":85, "filmColorShift":40,
+            "lensBlurEnabled":true,"lensBlurAmount":80,"lensBlurBokeh":"octagon","lensBlurFocusX":40});
+        assert_eq!(s.execute(RAW, settings).unwrap()["identity"], false);
+        assert_ne!(active_px(&s, 12, 15), before);
+        assert_eq!(active_px(&s, 12, 15)[3], before[3]);
+    }
+
+    #[test]
+    fn camera_raw_chromatic_aberration_command_preserves_green_and_alpha() {
+        let mut s = session(16);
+        let x = 13;
+        let y = 15;
+        let before = active_px(&s, x, y);
+        assert_eq!(s.execute(RAW, json!({"filmColorShift":100})).unwrap()["identity"], false);
+        let after = active_px(&s, x, y);
+        assert_eq!([after[1], after[3]], [before[1], before[3]]);
+        assert_ne!(after[0], before[0]);
+        assert_eq!(after[2], before[2]);
+    }
+
+    #[test]
+    fn camera_raw_fotufilm_command_and_preset_preserve_stock_strength() {
+        let mut s = session(16);
+        let src = active_px(&s, 12, 15);
+        let settings = json!({"filmSimulation":"provia100F","filmSimulationAmount":72.0,"filmToneAmount":55.0,"filmColorAmount":38.0,
+        "filmFade":24.0,"filmWarmth":-32.0,"filmHighlightSoftness":80.0});
+        for key in ["filmToneAmount", "filmColorAmount", "filmFade", "filmWarmth", "filmHighlightSoftness"] {
+            assert!(s.execute(RAW, json!({"filmSimulation":"velvia50",(key):101})).is_err());
+            assert!(s.execute(RAW, json!({"filmSimulation":"velvia50",(key):-101})).is_err());
+        }
+        assert!(s.execute(RAW, json!({"filmSimulation":"velvia50","filmSimulationAmount":101})).is_err());
+        assert_eq!(s.execute(RAW, json!({"filmSimulation":"velvia50","filmSimulationAmount":0})).unwrap()["identity"], true);
+        assert_eq!(active_px(&s, 12, 15), src);
+        s.execute("cameraRaw.presets.save", json!({"name":"Provia 72","params":settings})).unwrap();
+        let saved = s.execute("cameraRaw.presets.get", json!({"name":"Provia 72"})).unwrap();
+        assert_eq!(saved["params"]["filmSimulation"], "provia100F");
+        assert_eq!(saved["params"]["filmSimulationAmount"], 72.0);
+        for (key, value) in settings.as_object().unwrap() {
+            assert_eq!(saved["params"][key], *value);
+        }
+        s.execute(RAW, saved["params"].clone()).unwrap();
+        let raster = active_px(&s, 12, 15);
+        assert_ne!(raster, src);
+        assert_eq!(raster[3], src[3]);
+        s.undo();
+        assert_eq!(active_px(&s, 12, 15), src);
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        s.execute(RAW, settings).unwrap();
+        assert_eq!(active_px(&s, 12, 15), raster);
+    }
+
+    #[test]
+    fn camera_raw_command_applies_and_stores_every_fotufilm_stock() {
+        use photocraft_algo::camera_raw::FilmSimulation;
+        let mut s = session(16);
+        let src = active_px(&s, 12, 15);
+        assert!(s.execute(RAW, json!({ "filmSimulation": "unknown-fotufilm-stock" })).is_err());
+        for stock in FilmSimulation::STOCKS {
+            let id = stock.id();
+            let settings = json!({ "filmSimulation": id, "filmSimulationAmount": 37.0 });
+            s.execute("cameraRaw.presets.save", json!({ "name": id, "params": settings })).unwrap();
+            let saved = s.execute("cameraRaw.presets.get", json!({ "name": id })).unwrap();
+            assert_eq!(saved["params"]["filmSimulation"], id);
+            assert_eq!(saved["params"]["filmSimulationAmount"], 37.0);
+            assert_eq!(s.execute(RAW, saved["params"].clone()).unwrap()["identity"], false);
+            let rendered = active_px(&s, 12, 15);
+            assert_ne!(rendered, src, "{id}");
+            assert_eq!(rendered[3], src[3]);
+            s.undo();
+            assert_eq!(active_px(&s, 12, 15), src);
+        }
     }
 
     #[test]

@@ -443,7 +443,7 @@ fn resize_zones_impl(
             ctx.data_mut(|d| d.remove::<PenResize>(state_id));
             ctx.request_repaint_of(ViewportId::ROOT);
         } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(8));
             ctx.set_cursor_image(None);
             ctx.set_cursor_icon(match state.direction {
                 ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
@@ -481,7 +481,7 @@ fn resize_zones_impl(
             ctx.data_mut(|d| d.remove::<MouseResize>(mouse_state_id));
             ctx.request_repaint_of(ViewportId::ROOT);
         } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(8));
             ctx.set_cursor_image(None);
             ctx.set_cursor_icon(match state.direction {
                 ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
@@ -542,7 +542,7 @@ fn resize_zones_impl(
         // The root frame owns geometry recovery and layering. Wake it so both are suspended
         // for this viewport while the child owns its native resize commands.
         ctx.request_repaint_of(ViewportId::ROOT);
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
         return;
     }
     let touch_input = ctx.input(|i| i.any_touches() || i.events.iter().any(|event| matches!(event, egui::Event::Touch { .. })));
@@ -577,7 +577,7 @@ fn resize_zones_impl(
         }
         if ctx.input(|i| i.pointer.primary_down()) {
             ctx.data_mut(|data| data.insert_temp(mouse_state_id, state));
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            ctx.request_repaint_after(std::time::Duration::from_millis(8));
         }
         crate::document_window_ui::record_window_gesture(
             &ctx,

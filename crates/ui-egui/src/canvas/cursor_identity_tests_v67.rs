@@ -115,6 +115,38 @@ fn standard_brush_pencil_and_selection_hotspots_stay_on_the_working_point_v67() 
 }
 
 #[test]
+fn marquee_arrow_tip_marks_the_drag_start_at_multiple_display_scales() {
+    for ppp in [1.0_f32, 1.25, 2.0, 4.0] {
+        let mut previous = None;
+        for tool in [Tool::RectMarquee, Tool::EllipseMarquee] {
+            let mut h = CanvasHarness::new(320, 200, true);
+            h.app.ui.tool = tool;
+            h.app.ui.extras.snap = false;
+            h.native_pixels_per_point = ppp;
+            let ordinary = cursor(&mut h, ViewportId::ROOT, Modifiers::NONE);
+            let shifted = cursor(&mut h, ViewportId::ROOT, Modifiers::SHIFT);
+            let tip = (ppp.ceil() + (28.0 * ppp).round() * (2.0 / 32.0)).round() as u16;
+            assert_eq!(ordinary.hotspot, [tip; 2], "{tool:?} at {ppp}×");
+            assert_eq!(shifted.hotspot, ordinary.hotspot, "the Add badge keeps the tip in place");
+            assert_ne!(ordinary, shifted);
+            let alpha = |x, y| ordinary.rgba[(usize::from(y) * usize::from(ordinary.size[0]) + usize::from(x)) * 4 + 3];
+            assert!(alpha(tip, tip) > 0, "the bitmap covers its exact hotspot");
+            assert!(ordinary.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[0] > 230 && pixel[3] > 230), "light fill remains visible on dark artwork");
+            assert!(ordinary.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[0] < 30 && pixel[3] > 130), "dark outline remains visible on light artwork");
+            assert!(previous.as_ref() != Some(&ordinary), "the two dashed marquee badges stay distinct");
+            previous = Some(ordinary);
+
+            let press = h.doc_point(120.0, 80.0);
+            h.hover(ViewportId::ROOT, Modifiers::NONE, press);
+            h.frame(ViewportId::ROOT, Modifiers::NONE, vec![button(press, true, Modifiers::NONE)]);
+            let end = h.doc_point(155.0, 105.0);
+            h.hover(ViewportId::ROOT, Modifiers::NONE, end);
+            assert_eq!(h.app.drag.as_ref().expect("marquee drag").start, [120.0, 80.0]);
+        }
+    }
+}
+
+#[test]
 fn quick_selection_restores_identity_after_other_tools_and_temporary_keys_v67() {
     let mut h = CanvasHarness::new(320, 200, true);
     h.app.ui.tool = Tool::QuickSelection;

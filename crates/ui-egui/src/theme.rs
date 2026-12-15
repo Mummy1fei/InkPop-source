@@ -1,8 +1,7 @@
 //! Design system: themes, colour tokens, radii, typography.
 //!
-//! - **Studio** (default): near-black surfaces, rounded cards, Inter + JetBrains Mono, soft violet
-//!   accent. Modelled on the look of modern pro editors (such as Photoshop 2025).
-//! - **Studio Light**: the same system on light surfaces.
+//! - **Pro Medium Gray** (default) and **Pro Dark**: flat panels with compact tab strips.
+//! - **Studio** and **Studio Light**: rounded cards and a violet accent on very dark and light surfaces.
 //! - **Classic**: a deliberately Windows-2000-era look (grey bevels, square corners, navy selection)
 //!   for people who prefer it.
 //!
@@ -29,6 +28,10 @@ pub enum ThemeKind {
 
 impl ThemeKind {
     pub const ALL: [ThemeKind; 5] = [ThemeKind::Pro, ThemeKind::ProMedium, ThemeKind::Studio, ThemeKind::StudioLight, ThemeKind::Classic];
+    pub(crate) const fn is_studio(self) -> bool {
+        matches!(self, Self::Studio | Self::StudioLight)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ThemeKind::Pro => "Pro (Dark)",
@@ -82,7 +85,10 @@ pub struct Tokens {
     pub card_border: Color32,
     /// Inputs, fields, dropdowns.
     pub field: Color32,
+    /// Quiet decorative edges, also used by tracks and previews.
     pub field_border: Color32,
+    /// Boundary for an interactive field whose shape needs to be legible on its own.
+    pub input_border: Color32,
     pub hover: Color32,
     pub pressed: Color32,
     pub text: Color32,
@@ -106,7 +112,7 @@ pub struct Tokens {
     pub bevel: bool,
     /// Pro (Photoshop-grammar) layout: tab strips, flat panels, checkboxes, pill buttons.
     pub pro: bool,
-    /// Panel tab-strip background (Pro).
+    /// Recessed tab-strip background.
     pub tab_strip: Color32,
     /// Selected list row (layers, history).
     pub row_selected: Color32,
@@ -125,6 +131,11 @@ impl Tokens {
         Color32::from_rgba_unmultiplied(self.danger.r(), self.danger.g(), self.danger.b(), 77)
     }
 
+    /// A neutral elevation ring outside the document boundary.
+    pub(crate) fn studio_document_ring(&self) -> Color32 {
+        if self.dark() { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(15) }
+    }
+
     pub fn for_kind(kind: ThemeKind) -> Self {
         match kind {
             // Sampled from Photoshop 2026's default brightness (raw display values).
@@ -136,6 +147,7 @@ impl Tokens {
                 card_border: Color32::from_rgb(66, 66, 66),
                 field: Color32::from_rgb(69, 69, 69),
                 field_border: Color32::from_rgb(104, 104, 104),
+                input_border: Color32::from_rgb(104, 104, 104),
                 hover: Color32::from_rgb(98, 98, 98),
                 pressed: Color32::from_rgb(112, 112, 112),
                 text: Color32::from_rgb(238, 238, 238),
@@ -158,6 +170,7 @@ impl Tokens {
                 card_border: Color32::from_rgb(30, 30, 30),
                 field: Color32::from_rgb(36, 36, 36),
                 field_border: Color32::from_rgb(74, 74, 74),
+                input_border: Color32::from_rgb(74, 74, 74),
                 hover: Color32::from_rgb(66, 66, 66),
                 pressed: Color32::from_rgb(78, 78, 78),
                 text: Color32::from_rgb(222, 222, 222),
@@ -188,37 +201,38 @@ impl Tokens {
             },
             ThemeKind::Studio => Tokens {
                 kind,
-                chrome: Color32::from_rgb(20, 20, 21),
-                canvas: Color32::from_rgb(14, 14, 15),
-                canvas_dot: Color32::from_rgb(46, 46, 50),
-                dock: Color32::from_rgb(17, 17, 18),
-                card: Color32::from_rgb(26, 26, 28),
-                card_border: Color32::from_rgb(40, 40, 44),
-                field: Color32::from_rgb(35, 35, 38),
-                field_border: Color32::from_rgb(52, 52, 57),
-                hover: Color32::from_rgb(44, 44, 48),
-                pressed: Color32::from_rgb(56, 56, 62),
-                text: Color32::from_rgb(236, 236, 240),
-                text_dim: Color32::from_rgb(150, 150, 158),
-                text_faint: Color32::from_rgb(96, 96, 104),
-                icon: Color32::from_rgb(196, 196, 204),
-                accent: Color32::from_rgb(139, 124, 246),
-                accent_soft: Color32::from_rgba_unmultiplied(139, 124, 246, 46),
-                accent_border: Color32::from_rgba_unmultiplied(160, 148, 255, 110),
-                accent_text: Color32::from_rgb(214, 208, 255),
-                separator: Color32::from_rgb(38, 38, 42),
-                shadow: Color32::from_black_alpha(140),
-                primary_bg: Color32::from_rgb(246, 246, 248),
-                primary_text: Color32::from_rgb(12, 12, 14),
-                danger: Color32::from_rgb(240, 96, 96),
-                warning: Color32::from_rgb(240, 190, 90),
+                chrome: Color32::from_rgb(28, 29, 34),
+                canvas: Color32::from_rgb(17, 18, 22),
+                canvas_dot: Color32::from_rgb(49, 51, 60),
+                dock: Color32::from_rgb(23, 24, 29),
+                card: Color32::from_rgb(36, 37, 44),
+                card_border: Color32::from_rgb(53, 54, 63),
+                field: Color32::from_rgb(44, 46, 54),
+                field_border: Color32::from_rgb(68, 70, 83),
+                input_border: Color32::from_rgb(143, 146, 161),
+                hover: Color32::from_rgb(53, 55, 65),
+                pressed: Color32::from_rgb(65, 68, 81),
+                text: Color32::from_rgb(239, 240, 245),
+                text_dim: Color32::from_rgb(192, 195, 206),
+                text_faint: Color32::from_rgb(179, 183, 199),
+                icon: Color32::from_rgb(212, 215, 226),
+                accent: Color32::from_rgb(145, 130, 250),
+                accent_soft: Color32::from_rgba_unmultiplied(145, 130, 250, 56),
+                accent_border: Color32::from_rgb(174, 163, 255),
+                accent_text: Color32::from_rgb(216, 208, 255),
+                separator: Color32::from_rgb(52, 54, 66),
+                shadow: Color32::from_black_alpha(112),
+                primary_bg: Color32::from_rgb(237, 234, 255),
+                primary_text: Color32::from_rgb(36, 30, 57),
+                danger: Color32::from_rgb(255, 152, 154),
+                warning: Color32::from_rgb(244, 193, 111),
                 radius_sm: 6.0,
                 radius: 8.0,
                 radius_lg: 12.0,
                 bevel: false,
                 pro: false,
-                tab_strip: Color32::TRANSPARENT,
-                row_selected: Color32::TRANSPARENT,
+                tab_strip: Color32::from_rgb(30, 32, 39),
+                row_selected: Color32::from_rgba_unmultiplied(145, 130, 250, 56),
                 histogram_bg: Color32::from_rgb(14, 14, 15),
                 histogram_level: 225,
                 caption_close: Color32::from_rgb(196, 43, 28),
@@ -226,37 +240,38 @@ impl Tokens {
             },
             ThemeKind::StudioLight => Tokens {
                 kind,
-                chrome: Color32::from_rgb(246, 246, 248),
-                canvas: Color32::from_rgb(226, 226, 230),
-                canvas_dot: Color32::from_rgb(200, 200, 206),
-                dock: Color32::from_rgb(240, 240, 243),
-                card: Color32::from_rgb(252, 252, 253),
-                card_border: Color32::from_rgb(222, 222, 228),
-                field: Color32::from_rgb(242, 242, 245),
-                field_border: Color32::from_rgb(214, 214, 220),
-                hover: Color32::from_rgb(232, 232, 237),
-                pressed: Color32::from_rgb(220, 220, 226),
-                text: Color32::from_rgb(24, 24, 28),
-                text_dim: Color32::from_rgb(96, 96, 106),
-                text_faint: Color32::from_rgb(150, 150, 160),
-                icon: Color32::from_rgb(60, 60, 68),
-                accent: Color32::from_rgb(108, 92, 231),
-                accent_soft: Color32::from_rgba_unmultiplied(108, 92, 231, 36),
-                accent_border: Color32::from_rgba_unmultiplied(108, 92, 231, 120),
-                accent_text: Color32::from_rgb(80, 64, 200),
-                separator: Color32::from_rgb(226, 226, 232),
-                shadow: Color32::from_black_alpha(50),
-                primary_bg: Color32::from_rgb(20, 20, 24),
-                primary_text: Color32::from_rgb(250, 250, 252),
-                danger: Color32::from_rgb(210, 60, 60),
-                warning: Color32::from_rgb(190, 130, 20),
+                chrome: Color32::from_rgb(248, 249, 251),
+                canvas: Color32::from_rgb(227, 229, 233),
+                canvas_dot: Color32::from_rgb(197, 201, 209),
+                dock: Color32::from_rgb(235, 237, 242),
+                card: Color32::from_rgb(253, 253, 254),
+                card_border: Color32::from_rgb(224, 226, 233),
+                field: Color32::from_rgb(241, 242, 246),
+                field_border: Color32::from_rgb(209, 212, 221),
+                input_border: Color32::from_rgb(120, 124, 139),
+                hover: Color32::from_rgb(232, 235, 242),
+                pressed: Color32::from_rgb(222, 226, 235),
+                text: Color32::from_rgb(32, 34, 43),
+                text_dim: Color32::from_rgb(77, 82, 98),
+                text_faint: Color32::from_rgb(85, 90, 104),
+                icon: Color32::from_rgb(65, 70, 87),
+                accent: Color32::from_rgb(88, 70, 199),
+                accent_soft: Color32::from_rgba_unmultiplied(88, 70, 199, 33),
+                accent_border: Color32::from_rgb(88, 70, 199),
+                accent_text: Color32::from_rgb(70, 53, 169),
+                separator: Color32::from_rgb(217, 220, 228),
+                shadow: Color32::from_black_alpha(36),
+                primary_bg: Color32::from_rgb(41, 38, 61),
+                primary_text: Color32::WHITE,
+                danger: Color32::from_rgb(174, 56, 63),
+                warning: Color32::from_rgb(133, 85, 9),
                 radius_sm: 6.0,
                 radius: 8.0,
                 radius_lg: 12.0,
                 bevel: false,
                 pro: false,
-                tab_strip: Color32::TRANSPARENT,
-                row_selected: Color32::TRANSPARENT,
+                tab_strip: Color32::from_rgb(232, 235, 241),
+                row_selected: Color32::from_rgba_unmultiplied(88, 70, 199, 33),
                 histogram_bg: Color32::from_gray(40),
                 histogram_level: 240,
                 caption_close: Color32::from_rgb(196, 43, 28),
@@ -272,6 +287,7 @@ impl Tokens {
                 card_border: Color32::from_rgb(128, 128, 128),
                 field: Color32::WHITE,
                 field_border: Color32::from_rgb(128, 128, 128),
+                input_border: Color32::from_rgb(128, 128, 128),
                 hover: Color32::from_rgb(226, 222, 214),
                 pressed: Color32::from_rgb(190, 186, 178),
                 text: Color32::BLACK,
@@ -462,6 +478,13 @@ pub(crate) const CLASSIC_SCROLLBAR_COLORS: ScrollbarColors = ScrollbarColors {
     active: Color32::from_rgb(82, 78, 70),
 };
 
+/// Contact and ambient layers for the Studio Light document drop shadow.
+/// Each layer carries an inset because egui's shadow spread cannot be negative.
+pub(crate) const STUDIO_DOCUMENT_SHADOWS: [(egui::Shadow, f32); 2] = [
+    (egui::Shadow { offset: [0, 1], blur: 2, spread: 0, color: Color32::from_black_alpha(15) }, 1.0),
+    (egui::Shadow { offset: [0, 2], blur: 4, spread: 0, color: Color32::from_black_alpha(10) }, 0.0),
+];
+
 /// Apply a theme to egui's global style and publish its tokens.
 pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     palette::invalidate(ctx);
@@ -488,7 +511,8 @@ fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     v.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: t.shadow };
     v.popup_shadow = egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: t.shadow };
     v.selection.bg_fill = if t.bevel || t.pro { t.accent } else { t.accent_soft };
-    v.selection.stroke = Stroke::new(1.0, t.accent_text);
+    // egui shares this stroke between the focused text-field outline and selected text.
+    v.selection.stroke = Stroke::new(if kind.is_studio() { 2.0 } else { 1.0 }, t.accent_text);
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
     v.striped = false;
@@ -500,10 +524,10 @@ fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     w.noninteractive.fg_stroke = Stroke::new(1.0, t.text_dim);
     w.noninteractive.corner_radius = r;
     for (wv, bg, stroke) in [
-        (&mut w.inactive, t.field, t.field_border),
-        (&mut w.hovered, t.hover, t.field_border),
+        (&mut w.inactive, t.field, t.input_border),
+        (&mut w.hovered, t.hover, t.input_border),
         (&mut w.active, t.pressed, t.accent_border),
-        (&mut w.open, t.hover, t.field_border),
+        (&mut w.open, t.hover, t.input_border),
     ] {
         wv.bg_fill = bg;
         wv.weak_bg_fill = bg;
@@ -511,6 +535,12 @@ fn apply_tokens(ctx: &egui::Context, t: Tokens) {
         wv.fg_stroke = Stroke::new(1.0, t.text);
         wv.corner_radius = r;
         wv.expansion = 0.0;
+    }
+    if kind.is_studio() {
+        // egui uses active visuals for keyboard focus as well as pointer-down.
+        w.active.bg_stroke.width = 2.0;
+        w.open.bg_fill = t.pressed;
+        w.open.weak_bg_fill = t.pressed;
     }
     if kind == ThemeKind::Classic {
         // egui ScrollArea takes its track from extreme_bg_color and its handle
@@ -567,6 +597,10 @@ pub const ROW_GAP: f32 = 4.0;
 pub fn canvas_bg(t: &Tokens) -> Color32 {
     t.canvas
 }
+
+#[cfg(test)]
+#[path = "theme/studio_tests.rs"]
+mod studio_tests;
 
 #[cfg(test)]
 mod tests {
@@ -806,6 +840,14 @@ pub mod live {
                 ($($f:ident),*) => {
                     match k.as_str() {
                         $(stringify!($f) => { if let Some(c) = color(val) { t.$f = c; } })*
+                        "field_border" => {
+                            if let Some(c) = color(val) {
+                                t.field_border = c;
+                                if !t.kind.is_studio() {
+                                    t.input_border = c;
+                                }
+                            }
+                        }
                         "radius_sm" => { if let Some(x) = val.as_f64() { t.radius_sm = x as f32; } }
                         "radius" => { if let Some(x) = val.as_f64() { t.radius = x as f32; } }
                         "radius_lg" => { if let Some(x) = val.as_f64() { t.radius_lg = x as f32; } }
@@ -823,7 +865,7 @@ pub mod live {
                 card,
                 card_border,
                 field,
-                field_border,
+                input_border,
                 hover,
                 pressed,
                 text,

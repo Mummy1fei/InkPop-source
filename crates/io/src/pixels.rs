@@ -39,6 +39,29 @@ fn invert_sample(bytes: &mut [u8], s: SampleType) {
 /// are filled with `fill[c]` (a native-endian encoded sample). Channels whose
 /// `invert[c]` is set are inverted (PSD stores CMYK as `max - ink`).
 pub fn interleave(planes: &[Option<&[u8]>], fill: &[Vec<u8>], n: usize, s: SampleType, invert: &[bool]) -> Vec<u8> {
+    // Common PSD RGB layers (including flattened RGB files without an alpha plane).
+    // Write whole neighboring pixels in one pass instead of revisiting the destination
+    // four times with a dynamic stride, byte order and per-sample presence checks.
+    if s == SampleType::U8
+        && let [Some(red), Some(green), Some(blue), alpha] = planes
+        && invert == [false; 4]
+        && let (Some(red), Some(green), Some(blue)) = (red.get(..n), green.get(..n), blue.get(..n))
+        && alpha.is_none_or(|a| a.len() >= n)
+    {
+        let mut out = vec![0; n * 4];
+        let pixels = out.as_chunks_mut::<4>().0.iter_mut().zip(red).zip(green).zip(blue);
+        if let Some(alpha) = alpha {
+            for ((((pixel, &r), &g), &b), &a) in pixels.zip(*alpha) {
+                *pixel = [r, g, b, a];
+            }
+        } else {
+            let a = fill[3][0];
+            for (((pixel, &r), &g), &b) in pixels {
+                *pixel = [r, g, b, a];
+            }
+        }
+        return out;
+    }
     let bps = s.bytes();
     let ch = planes.len();
     let mut out = vec![0u8; n * ch * bps];
@@ -210,6 +233,19 @@ mod tests {
             } else {
                 assert_eq!(back, planes);
             }
+        }
+    }
+
+    #[test]
+    fn rgba8_import_preserves_present_missing_and_short_alpha() {
+        let r = [10, 11, 12];
+        let g = [20, 21, 22];
+        let b = [30, 31, 32];
+        let a = [0, 1, 255];
+        let fill = [vec![0], vec![0], vec![0], vec![87]];
+        for (alpha, expected) in [(Some(&a[..]), [0, 1, 255]), (None, [87; 3]), (Some(&a[..1]), [0, 87, 87])] {
+            let data = interleave(&[Some(&r), Some(&g), Some(&b), alpha], &fill, 3, SampleType::U8, &[false; 4]);
+            assert_eq!(data, [10, 20, 30, expected[0], 11, 21, 31, expected[1], 12, 22, 32, expected[2]]);
         }
     }
 

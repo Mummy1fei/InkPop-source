@@ -29,7 +29,7 @@ fn all_seven_languages_render_camera_raw_and_switch_without_resetting_view_or_fi
         h.run_steps(4);
         let tr = |s| i18n::tr_ctx(lang, "cameraRaw", s);
         let before = control::inspect(h.state(), &ctx)["cameraRaw"].clone();
-        for section in ["Light", "Color", "Effects", "Curve", "Color Mixer", "Color Grading", "Detail"] {
+        for section in ["Light", "Color", "Effects", "Curve", "Color Mixer", "Color Grading", "Detail", "Optics", "Lens Blur"] {
             assert!(h.query_by_label(tr(section)).is_some(), "{}: {section}", lang.code());
         }
         assert!(h.query_by_label(tr("Blacks")).is_some());
@@ -57,6 +57,23 @@ fn all_seven_languages_render_camera_raw_and_switch_without_resetting_view_or_fi
             ("Curve", vec!["Highlights", "Lights", "Darks", "Shadows"]),
             ("Color Grading", vec!["Midtones", "Global", "Hue", "Saturation", "Luminance", "Blending", "Balance"]),
             ("Detail", vec!["Sharpening", "Masking", "Noise Reduction", "Luminance Detail", "Color Detail"]),
+            ("Optics", vec!["Distortion", "Vignetting", "Chromatic Aberration"]),
+            (
+                "Lens Blur",
+                vec![
+                    "Apply",
+                    "Blur Amount",
+                    "Bokeh Shape",
+                    "Circle",
+                    "Hexagon",
+                    "Octagon",
+                    "Bokeh Boost",
+                    "Focus Range",
+                    "Pick Focus Point",
+                    "Focus X",
+                    "Focus Y",
+                ],
+            ),
         ] {
             h.query_all_by_label(tr(section)).next().unwrap().click();
             h.run_steps(12);

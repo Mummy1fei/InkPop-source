@@ -144,6 +144,70 @@ fn close(a: f32, b: f32) -> bool {
 }
 
 #[test]
+fn immediate_scrollbar_visibility_removes_the_old_width_and_hit_target_in_the_same_frame() {
+    use egui::scroll_area::{ScrollArea, ScrollBarVisibility};
+
+    let ctx = Context::default();
+    apply(&ctx, ThemeKind::StudioLight, &StudioLightColors::default());
+    let thumb_ink = Color32::from_rgb(99, 27, 231);
+    ctx.global_style_mut(|style| {
+        for state in [&mut style.visuals.widgets.inactive, &mut style.visuals.widgets.hovered, &mut style.visuals.widgets.active] {
+            state.fg_stroke.color = thumb_ink;
+        }
+    });
+    let scroll = ctx.global_style().spacing.scroll;
+    let mut time = 0.0;
+    let mut frame = |overflow, visibility, hover: Option<Pos2>| {
+        time += 1.0 / 60.0;
+        let mut geometry = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 320.0))),
+                time: Some(time),
+                events: hover.into_iter().map(egui::Event::PointerMoved).collect(),
+                ..Default::default()
+            },
+            |ui| {
+                let area = ScrollArea::vertical()
+                    .id_salt("properties-visibility-transition")
+                    .max_width(240.0)
+                    .max_height(160.0)
+                    .auto_shrink([false; 2])
+                    .scroll_bar_visibility(visibility)
+                    .animate_scroll_bar_visibility(false)
+                    .show_palette(ui, |body| {
+                        body.allocate_space(vec2(96.0, if overflow { 600.0 } else { 40.0 }));
+                    });
+                geometry = Some(area.inner_rect);
+            },
+        );
+        output.textures_delta.clear();
+        let rect = geometry.unwrap();
+        let thumb = output.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Rect(shape) if shape.fill == thumb_ink => Some(shape.rect),
+            _ => None,
+        });
+        let interactive = ctx.interactive_rects_last_pass().iter().any(|target| target.left() >= rect.right() && target.height() >= rect.height());
+        (rect, thumb, interactive)
+    };
+    let needed = ScrollBarVisibility::VisibleWhenNeeded;
+    let (body, thumb, _) = frame(true, needed, None);
+    let thumb = thumb.expect("overflow should display a thumb immediately");
+    let hover = Some(thumb.center());
+    assert!(close(thumb.width(), scroll.bar_width));
+    let (_, thumb, interactive) = frame(true, needed, hover);
+    assert!(thumb.is_some() && interactive);
+    let (fitting, thumb, interactive) = frame(false, needed, hover);
+    assert_eq!(fitting, body);
+    assert!(thumb.is_none() && !interactive, "old thumb and hit target should both disappear");
+    let (body_again, thumb, interactive) = frame(true, needed, hover);
+    assert_eq!(body, body_again);
+    assert!(close(thumb.unwrap().width(), scroll.bar_width) && interactive);
+    let (_, thumb, interactive) = frame(false, ScrollBarVisibility::AlwaysVisible, hover);
+    assert!(close(thumb.unwrap().width(), scroll.bar_width) && interactive);
+}
+
+#[test]
 fn fitting_overflow_fitting_keeps_content_width_and_multiline_wrapping_in_all_themes_v78() {
     for theme in ThemeKind::ALL {
         for presentation in [Presentation::Palette, Presentation::Direct] {

@@ -27,6 +27,8 @@
 
 #![allow(clippy::needless_range_loop)] // index loops mirror the maths (pixels × channels)
 
+use crate::camera_raw_film::{self as film, FilmTransform};
+pub use crate::camera_raw_film::{FilmCategory, FilmSimulation};
 use serde::{Deserialize, Serialize};
 
 /// Most points a Camera Raw point curve accepts from commands and the control channel.
@@ -52,7 +54,20 @@ pub fn validate_curve(points: &[[f32; 2]]) -> Result<(), String> {
     Ok(())
 }
 
+use crate::camera_raw_optics as optics;
+#[path = "camera_raw_glow.rs"]
+mod glow;
 use crate::photo_util::{hash01, linear_to_srgb, par_rows, srgb_to_linear};
+
+/// Iris shape used by the Camera Raw lens blur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LensBokeh {
+    #[default]
+    Circle,
+    Hexagon,
+    Octagon,
+}
 
 /// One colour grading wheel.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -133,6 +148,32 @@ pub struct CameraRaw {
     pub vignette_highlights: f32,
     /// `highlightPriority | colorPriority | paintOverlay`.
     pub vignette_style: String,
+    /// Manual radial distortion and optical edge exposure, both in -100..=100.
+    pub optics_distortion: f32,
+    pub optics_vignette: f32,
+    /// Centre-relative red/blue chromatic aberration, in -100..=100.
+    pub film_color_shift: f32,
+    pub film_halation: f32,
+    pub lens_bloom: f32,
+    pub lens_streak: f32,
+    pub glow_radius: f32,
+    pub glow_threshold: f32,
+    pub lens_blur_enabled: bool,
+    pub lens_blur_amount: f32,
+    /// Focus point in percent of image width and height, from the top left.
+    pub lens_blur_focus_x: f32,
+    pub lens_blur_focus_y: f32,
+    /// Diameter of the sharp region as a percentage of the image's short side.
+    pub lens_blur_focus_range: f32,
+    pub lens_blur_bokeh: LensBokeh,
+    pub lens_blur_highlights: f32,
+    pub film_simulation: FilmSimulation,
+    pub film_simulation_amount: f32,
+    pub film_tone_amount: f32,
+    pub film_color_amount: f32,
+    pub film_fade: f32,
+    pub film_warmth: f32,
+    pub film_highlight_softness: f32,
     pub seed: u32,
     /// Embedded creative LUT, applied after global effects and before local adjustments.
     pub color_lookup: crate::camera_raw_lut::ColorLookup,
@@ -197,6 +238,28 @@ impl Default for CameraRaw {
             vignette_feather: 50.0,
             vignette_highlights: 0.0,
             vignette_style: "highlightPriority".into(),
+            optics_distortion: 0.0,
+            optics_vignette: 0.0,
+            film_color_shift: 0.0,
+            film_halation: 0.0,
+            lens_bloom: 0.0,
+            lens_streak: 0.0,
+            glow_radius: 24.0,
+            glow_threshold: 70.0,
+            lens_blur_enabled: false,
+            lens_blur_amount: 40.0,
+            lens_blur_focus_x: 50.0,
+            lens_blur_focus_y: 50.0,
+            lens_blur_focus_range: 25.0,
+            lens_blur_bokeh: LensBokeh::default(),
+            lens_blur_highlights: 0.0,
+            film_simulation: FilmSimulation::None,
+            film_simulation_amount: 100.0,
+            film_tone_amount: 100.0,
+            film_color_amount: 100.0,
+            film_fade: 0.0,
+            film_warmth: 0.0,
+            film_highlight_softness: 0.0,
             seed: 0,
             color_lookup: Default::default(),
             color_spaces: Default::default(),
@@ -478,6 +541,8 @@ pub fn band_weights(h: f32) -> [f32; 8] {
 impl CameraRaw {
     /// Rejects malformed point curves in new settings (see [`validate_curve`]).
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_optics()?;
+        self.validate_film()?;
         self.color_lookup.validate()?;
         self.color_spaces.validate()?;
         crate::camera_raw_masks::validate(&self.local_adjustments)?;
@@ -494,6 +559,8 @@ impl CameraRaw {
     /// [`validate`](Self::validate) for an edit of `stored` settings: a curve left as stored is
     /// accepted, so editing another control of an older Smart Filter still works.
     pub fn validate_changes(&self, stored: &CameraRaw) -> Result<(), String> {
+        self.validate_optics()?;
+        self.validate_film()?;
         self.color_lookup.validate()?;
         self.color_spaces.validate()?;
         crate::camera_raw_masks::validate(&self.local_adjustments)?;
@@ -508,6 +575,58 @@ impl CameraRaw {
             }
         }
         Ok(())
+    }
+    /// Checks Camera Raw's optics and focus controls, including settings from Smart Filters.
+    pub fn validate_optics(&self) -> Result<(), String> {
+        for (name, value, min) in [
+            ("opticsDistortion", self.optics_distortion, -100.0),
+            ("opticsVignette", self.optics_vignette, -100.0),
+            ("filmColorShift", self.film_color_shift, -100.0),
+            ("filmHalation", self.film_halation, 0.0),
+            ("lensBloom", self.lens_bloom, 0.0),
+            ("lensStreak", self.lens_streak, 0.0),
+            ("glowRadius", self.glow_radius, 1.0),
+            ("glowThreshold", self.glow_threshold, 0.0),
+            ("lensBlurAmount", self.lens_blur_amount, 0.0),
+            ("lensBlurFocusX", self.lens_blur_focus_x, 0.0),
+            ("lensBlurFocusY", self.lens_blur_focus_y, 0.0),
+            ("lensBlurFocusRange", self.lens_blur_focus_range, 0.0),
+            ("lensBlurHighlights", self.lens_blur_highlights, 0.0),
+        ] {
+            if !(min..=100.0).contains(&value) {
+                return Err(format!("{name} must be between {min} and 100"));
+            }
+        }
+        Ok(())
+    }
+    pub fn lens_blur_active(&self) -> bool {
+        self.lens_blur_enabled && self.lens_blur_amount > 0.0
+    }
+    pub fn film_simulation_active(&self) -> bool {
+        self.film_simulation != FilmSimulation::None
+            && self.film_simulation_amount > 0.0
+            && (self.film_tone_amount > 0.0
+                || self.film_color_amount > 0.0
+                || self.film_fade != 0.0
+                || self.film_warmth != 0.0
+                || self.film_highlight_softness != 0.0)
+    }
+    pub fn validate_film(&self) -> Result<(), String> {
+        film::validate(self)
+    }
+    pub fn validate_film_depth(&self, float: bool) -> Result<(), String> {
+        FilmTransform::new(self, float).map(|_| ())
+    }
+    pub fn glow_active(&self) -> bool {
+        self.film_halation > 0.0 || self.lens_bloom > 0.0 || self.lens_streak > 0.0
+    }
+    /// True when optics resample neighboring pixels.
+    pub fn has_optical_resampling(&self) -> bool {
+        self.optics_distortion != 0.0 || self.film_color_shift != 0.0 || self.lens_blur_active() || self.glow_active()
+    }
+    /// True when processing needs the full image coordinate system.
+    pub fn has_spatial_optics(&self) -> bool {
+        self.has_optical_resampling() || self.optics_vignette != 0.0
     }
     fn wb_neutral(&self) -> bool {
         self.temperature == 0.0 && self.tint == 0.0 && self.exposure == 0.0
@@ -540,6 +659,8 @@ impl CameraRaw {
             && self.noise_color == 0.0
             && self.grain_amount == 0.0
             && self.vignette_amount == 0.0
+            && !self.has_spatial_optics()
+            && !self.film_simulation_active()
             && !self.color_lookup.active()
             && self.local_adjustments.iter().all(crate::camera_raw_masks::LocalAdjustment::is_identity)
     }
@@ -556,6 +677,7 @@ fn is_linear(c: &[[f32; 2]]) -> bool {
 /// This uses the same discrete blur kernels as [`develop`], including small-radius fallback.
 pub fn preview_halo(p: &CameraRaw) -> Option<usize> {
     if !p.local_adjustments.is_empty()
+        || p.has_spatial_optics()
         || [p.dehaze, p.highlights, p.shadows, p.texture, p.clarity, p.grain_amount, p.vignette_amount].iter().any(|v| *v != 0.0)
         || !p.pixel_scale.is_finite()
         || [p.noise_luminance, p.noise_color, p.sharpen_masking].iter().any(|v| !v.is_finite() || !(0.0..=100.0).contains(v))
@@ -739,7 +861,7 @@ impl PreparedGrain {
 /// Runs the Camera Raw pipeline on straight RGBA pixels (`w × h`, display-encoded RGB).
 /// `float` keeps values above 1 (32-bit documents).
 pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, float: bool) {
-    if px.is_empty() || p.is_identity() {
+    if px.is_empty() || w.checked_mul(h) != Some(px.len()) || p.is_identity() {
         return;
     }
     let managed = match p.color_spaces.prepared(float) {
@@ -747,16 +869,19 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, float: bo
         // Commands and UI validate first. Malformed legacy replay cannot panic or corrupt pixels.
         Err(_) => return,
     };
+    let Ok(film) = FilmTransform::new(p, float) else {
+        return;
+    };
     if let Some(transform) = managed {
         transform.to_working(px, w);
-        develop_in_space(px, w, h, p, true);
+        develop_in_space(px, w, h, p, true, film.as_ref());
         transform.back_to_source(px, w, float);
     } else {
-        develop_in_space(px, w, h, p, float);
+        develop_in_space(px, w, h, p, float, film.as_ref());
     }
 }
 
-fn develop_in_space(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, float: bool) {
+fn develop_in_space(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, float: bool, film: Option<&FilmTransform>) {
     let ps = p.pixel_scale.clamp(0.01, 1.0);
     let long = w.max(h) as f32;
     // 1. White balance + exposure in linear light.
@@ -850,6 +975,10 @@ fn develop_in_space(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, floa
     if p.noise_luminance > 0.0 || p.noise_color > 0.0 || p.sharpen_amount > 0.0 {
         detail(px, w, h, p, ps);
     }
+    optics::apply(px, w, h, p);
+    if p.glow_active() {
+        glow::apply(px, w, h, p);
+    }
     // 9. Effects.
     if p.vignette_amount != 0.0 {
         vignette(px, w, h, p);
@@ -863,6 +992,9 @@ fn develop_in_space(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, floa
                 q[2] = rgb[2];
             }
         });
+    }
+    if let Some(film) = film {
+        film.apply(px, w);
     }
     if p.color_lookup.active() {
         par_rows(px, w, 1, |_, row| {

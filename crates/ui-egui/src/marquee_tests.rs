@@ -89,6 +89,81 @@ fn selection(h: &Harness<'static, PhotocraftApp>) -> Rect {
     h.state().session.active().unwrap().doc.selection.as_ref().map_or(Rect::EMPTY, |s| s.content_bounds())
 }
 
+#[test]
+fn native_selection_gestures_clear_the_first_row_and_column_at_reduced_zoom() {
+    let m = Modifiers::NONE;
+    for tool in [Tool::RectMarquee, Tool::Lasso, Tool::PolygonLasso] {
+        let mut h = harness(tool);
+        let app = h.state_mut();
+        app.run("layer.new.layer", json!({})).unwrap();
+        app.run("edit.fill", json!({"color":"#ffffff"})).unwrap();
+        app.ui.views[0].zoom = 0.25;
+        app.ui.extras.snap = tool == Tool::RectMarquee;
+        app.ui.view.snap_to.document_bounds = false;
+        for orientation in ["vertical", "horizontal"] {
+            app.run("view.newGuide", json!({"orientation":orientation,"position":3})).unwrap();
+        }
+        h.run_steps(2);
+        if tool == Tool::PolygonLasso {
+            for (x, y) in [(2.0, 3.0), (200.0, 3.0), (200.0, 140.0), (2.0, 140.0)] {
+                move_to(&mut h, x, y);
+                let p = screen(&h, x, y);
+                button(&mut h, p, true, m);
+                button(&mut h, p, false, m);
+            }
+            h.key_press(egui::Key::Enter);
+        } else {
+            move_to(&mut h, 2.0, 3.0);
+            let p = screen(&h, 2.0, 3.0);
+            button(&mut h, p, true, m);
+            if tool == Tool::Lasso {
+                for (x, y) in [(200.0, 3.0), (200.0, 140.0), (2.0, 140.0)] {
+                    move_to(&mut h, x, y);
+                }
+                release_at(&mut h, 2.0, 3.0, m);
+            } else {
+                release_at(&mut h, 200.0, 140.0, m);
+            }
+        }
+        h.run_steps(2);
+        let bounds = selection(&h);
+        assert_eq!((bounds.x0, bounds.y0), (0, 0), "{tool:?}");
+        h.key_press(egui::Key::Delete);
+        h.run_steps(2);
+        let alpha = |h: &Harness<'static, PhotocraftApp>, x, y| {
+            let st = h.state().session.active().unwrap();
+            st.doc.layer(st.active_layer.unwrap()).unwrap().surface().unwrap().sample_channel(x, y, 3)
+        };
+        for (x, y) in [(0, 0), (100, 0), (0, 80), (100, 80)] {
+            assert_eq!(alpha(&h, x, y), 0.0, "{tool:?} at {x}, {y}");
+        }
+        assert_eq!(alpha(&h, 300, 200), 1.0, "{tool:?}");
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(alpha(&h, 0, 0), 1.0, "{tool:?}");
+        h.state_mut().run("edit.redo", json!({})).unwrap();
+        assert_eq!(alpha(&h, 0, 0), 0.0, "{tool:?}");
+    }
+}
+
+#[test]
+fn native_marquee_keeps_reduced_zoom_edge_precision_with_rotation_flip_and_dpi() {
+    let h = harness(Tool::RectMarquee);
+    let mut xf = ViewXform::active(h.state()).unwrap();
+    xf.zoom = 0.25;
+    xf.rotation = 27.0;
+    xf.flip = true;
+    for (raw, expected) in [([2.0, 299.0], [0.0, 300.0]), ([399.0, 1.0], [400.0, 0.0]), ([-3.0, 305.0], [-3.0, 305.0]), ([4.0, 296.0], [4.0, 296.0])] {
+        let point = xf.to_screen(raw[0], raw[1]);
+        let actual = xf.selection_input_point(h.state(), point, Tool::RectMarquee, 1.5, None);
+        for (value, expected) in actual.into_iter().zip(expected) {
+            assert!((value - expected).abs() < 0.001, "{raw:?}: {actual:?}");
+        }
+    }
+    // Native conversion is unchanged with at least one physical pixel per artwork pixel.
+    let point = xf.to_screen(1.0, 299.0);
+    assert_eq!(xf.selection_input_point(h.state(), point, Tool::RectMarquee, 4.0, None), xf.to_doc(point));
+}
+
 /// The two-row readout shows `W: {w} px` and `H: {ht} px` (Photoshop's format).
 fn readout(h: &Harness<'static, PhotocraftApp>, w: i32, ht: i32) -> bool {
     let labels = h.query_by_label("W:").is_some() && h.query_by_label("H:").is_some();

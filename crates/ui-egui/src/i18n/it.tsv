@@ -841,6 +841,7 @@
 	Clear Samples	Cancella campioni
 	Click sets foreground · right-click sets background	Click imposta primo piano · click destro imposta sfondo
 	Click the first point or press {key} to close · Esc cancels	Fai click sul primo punto o premi {key} per chiudere · Esc annulla
+	Tap {key} to close · Esc cancels	Premi brevemente {key} per chiudere · Esc annulla
 	Click to add a point · drag off or {key}-click or Delete to remove	Click per aggiungere un punto · trascina fuori, {key}-click o Canc per rimuovere
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Click per applicare, {key}-click per rimuovere eccezioni, doppio click per Opzioni stile
 	Click to edit the gradient	Click per modificare la sfumatura
@@ -1714,6 +1715,7 @@
 	Allow scripts to connect	Consenti connessione script
 	Always	Sempre
 	Always create smart objects when placing	Crea sempre oggetti avanzati all'inserimento
+	Enter Free Transform after placing	Attiva Trasformazione libera dopo l’inserimento
 	Animated zoom	Zoom animato
 	Apply auto tone	Applica tono automatico
 	Ask	Chiedi
@@ -2593,3 +2595,66 @@ cameraRaw	Amount	Quantità
 	Drag the center to move, the edge to resize, or just outside to rotate.	Trascina il centro per spostare, il bordo per ridimensionare o appena all’esterno per ruotare.
 	Drag in the direction of the gradient.	Trascina nella direzione della sfumatura.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Trascina un estremo per regolare la sfumatura o il centro per spostarla.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Scegli una cartella per i PNG dei livelli
+	Layer PNG folder export is unavailable on this platform	Su questa piattaforma non è possibile esportare più livelli come PNG in una cartella
+	The document selected for PNG export is no longer active	Il documento selezionato per l’esportazione in PNG non è più attivo
+	Exported {exported} layers as PNG	{exported} livelli esportati come PNG
+	Exported {exported} of {requested} layers as PNG	{exported} livelli su {requested} esportati come PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Ottica
+cameraRaw	Distortion	Distorsione
+cameraRaw	Chromatic Aberration	Aberrazione cromatica
+cameraRaw	Lens Blur	Sfocatura obiettivo
+cameraRaw	Blur Amount	Quantità di sfocatura
+cameraRaw	Bokeh Shape	Forma del bokeh
+cameraRaw	Circle	Cerchio
+cameraRaw	Hexagon	Esagono
+cameraRaw	Octagon	Ottagono
+cameraRaw	Bokeh Boost	Intensità bokeh
+cameraRaw	Focus Range	Intervallo di messa a fuoco
+cameraRaw	Pick Focus Point	Scegli punto di messa a fuoco
+cameraRaw	Click the image to set focus.	Fai clic sull’immagine per impostare la messa a fuoco.
+cameraRaw	Focus X	Fuoco X
+cameraRaw	Focus Y	Fuoco Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	Il ridimensionamento radiale dei canali crea bordi colorati. I valori positivi espandono il rosso e contraggono il blu. I valori negativi invertono l’effetto.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	I valori positivi espandono il centro e i valori negativi lo contraggono. I bordi dell’immagine restano fissi.
+cameraRaw	Film Simulation	Simulazione pellicola
+cameraRaw	Fotufilm color and tone profiles	Profili di colore e tono di Fotufilm
+cameraRaw	Color Negative	Negativo a colori
+cameraRaw	Color Reversal	Diapositiva a colori
+cameraRaw	Black and White	Bianco e nero
+cameraRaw	Motion Picture	Pellicola cinematografica
+cameraRaw	Instant Film	Pellicola istantanea
+cameraRaw	Infrared Film	Pellicola a infrarossi
+cameraRaw	No matching film stocks	Nessuna pellicola corrispondente
+cameraRaw	Film adjustments	Regola pellicola
+cameraRaw	Reset sliders	Reimposta
+cameraRaw	Tone strength	Intensità tonale
+cameraRaw	Color strength	Intensità colore
+cameraRaw	Fade	Dissolvenza
+cameraRaw	Warmth	Calore
+cameraRaw	Highlight softness	Morbidezza luci
+	Copy Layer Mask	Copia maschera di livello
+	The target layer already has a mask.	Il livello di destinazione ha già una maschera.
+	The target layer is locked.	Il livello di destinazione è bloccato.
+cameraRaw	Film & Lens Glow	Bagliori di pellicola e obiettivo
+cameraRaw	Film halation	Alone rosso pellicola
+cameraRaw	Lens bloom	Luce diffusa
+cameraRaw	Horizontal streak	Scia orizzontale
+cameraRaw	Glow radius (px)	Raggio alone (px)
+cameraRaw	Highlight threshold	Soglia alte luci
+cameraRaw	Add to Film Favorites	Aggiungi alle pellicole preferite
+cameraRaw	Remove from Film Favorites	Rimuovi dalle pellicole preferite
+cameraRaw	Show favorite films only	Mostra solo le pellicole preferite
+cameraRaw	Favorites	Preferiti
+	Film Halation	Alone rosso pellicola
+	Lens Bloom	Luce diffusa
+	Lens Streak	Scia orizzontale
+	Glow Radius	Raggio alone (px)
+	Glow Threshold	Soglia alte luci
+	Copy Smart Filter	Copia filtro avanzato
+	Copy Smart Filters	Copia filtri avanzati
+	Choose another smart object.	Scegli un altro oggetto avanzato.

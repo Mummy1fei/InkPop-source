@@ -32,19 +32,21 @@ impl Builder {
             return;
         }
         let output_y = (y as u64 * self.height as u64 / self.input_height as u64) as usize;
-        for (x, pixel) in row.iter().take(self.input_width).enumerate() {
-            let output_x = (x as u64 * self.width as u64 / self.input_width as u64) as usize;
+        let bins = super::proxy_row_bins(row, self.input_width, self.width);
+        for (output_x, pixels) in bins.enumerate() {
             let Some(sum) = self.sums.get_mut(output_y * self.width + output_x) else { continue };
-            let alpha = if pixel[3].is_finite() { pixel[3].clamp(0.0, 1.0) as f64 } else { 0.0 };
-            for (total, value) in sum.iter_mut().take(3).zip(pixel) {
-                // Hidden NaN/Inf is ignored just like hidden RGB. Visible invalid
-                // input remains invalid and the shared service rejects it.
-                if alpha > 0.0 {
-                    *total += *value as f64 * alpha;
+            for pixel in pixels {
+                let alpha = if pixel[3].is_finite() { pixel[3].clamp(0.0, 1.0) as f64 } else { 0.0 };
+                for (total, value) in sum.iter_mut().take(3).zip(pixel) {
+                    // Hidden NaN/Inf is ignored just like hidden RGB. Visible invalid
+                    // input remains invalid and the shared service rejects it.
+                    if alpha > 0.0 {
+                        *total += *value as f64 * alpha;
+                    }
                 }
+                sum[3] += alpha;
+                sum[4] += 1.0;
             }
-            sum[3] += alpha;
-            sum[4] += 1.0;
         }
     }
 

@@ -44,13 +44,72 @@ pub fn open_layer(app: &mut PhotocraftApp, layer: photocraft_doc::LayerId) -> Re
 }
 
 /// Layer › Quick Export as PNG.
-pub fn quick_export_layer_png(app: &mut PhotocraftApp, layer: photocraft_doc::LayerId) -> Result<Value, String> {
+fn quick_export_layer_png(app: &mut PhotocraftApp, layer: photocraft_doc::LayerId) -> Result<Value, String> {
     let mut f = Map::new();
     f.insert("format".into(), json!("png"));
     f.insert("transparency".into(), json!(true));
     f.insert("scale".into(), json!(100));
     f.insert("__layer".into(), json!(layer.0));
-    confirm(app, &f)
+    match confirm(app, &f) {
+        Err(reason) if reason == "cancelled" => Ok(json!({"cancelled": true})),
+        result => result,
+    }
+}
+
+/// Use the selection at command time, including the layer chosen by an unselected row's context
+/// menu. A single layer keeps the save-file workflow; a selection of several layers shares a folder.
+pub(crate) fn quick_export_selected_png(app: &mut PhotocraftApp) -> Result<Value, String> {
+    let state = app.session.active().ok_or("no document")?;
+    let layers: Vec<_> = state.selected_layers().into_iter().map(|layer| layer.0).collect();
+    match layers.as_slice() {
+        [] => return Err("no active layer".into()),
+        [layer] => return quick_export_layer_png(app, photocraft_doc::LayerId(*layer)),
+        _ => {}
+    }
+    let document = state.lifetime_token();
+    let pick = app.services.pick_layer_png_folder.as_mut().ok_or_else(|| tl!("Layer PNG folder export is unavailable on this platform").to_owned())?;
+    let Some(directory) = pick() else {
+        return Ok(json!({"cancelled": true}));
+    };
+    if !app.session.active().is_some_and(|state| state.lifetime_token().ptr_eq(&document)) {
+        return Err(tl!("The document selected for PNG export is no longer active").into());
+    }
+    let result = app.run("layer.quickExportAsPng", json!({"layers": layers, "directory": directory}))?;
+    report_layer_png_batch(app, &result);
+    Ok(result)
+}
+
+fn report_layer_png_batch(app: &mut PhotocraftApp, result: &Value) {
+    let exported = result.get("exported").and_then(Value::as_u64).unwrap_or_default().to_string();
+    let requested = result.get("requested").and_then(Value::as_u64).unwrap_or_default().to_string();
+    let failures: Vec<_> = result
+        .get("failures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(format!("{} — {}", entry.get("name")?.as_str()?, entry.get("error")?.as_str()?)))
+        .collect();
+    let status = if failures.is_empty() {
+        crate::i18n::fmt(tl!("Exported {exported} layers as PNG"), &[("exported", &exported)])
+    } else {
+        crate::i18n::fmt(tl!("Exported {exported} of {requested} layers as PNG"), &[("exported", &exported), ("requested", &requested)])
+    };
+    app.ui.status.clone_from(&status);
+    app.ui.status_error = !failures.is_empty();
+    let warnings: std::collections::BTreeSet<_> = result
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file.get("warnings").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    crate::notices::output_warnings(app, &status, &warnings.into_iter().collect::<Vec<_>>());
+    if !failures.is_empty() {
+        crate::notices::post(app, status, failures, true, None);
+    }
 }
 
 /// The document a dialog exports: the whole image, or one layer (`__layer`).

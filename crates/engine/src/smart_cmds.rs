@@ -158,17 +158,21 @@ pub fn source_decode_count(bytes: &[u8], fmt: PixelFormat) -> u32 {
 }
 
 fn buffer_to_surface(buf: &photocraft_compose::Buffer, fmt: PixelFormat) -> Surface {
-    let n = fmt.channels();
-    let mut data = vec![0.0f32; buf.px.len() * n];
-    for (p, out) in buf.px.iter().zip(data.chunks_exact_mut(n)) {
-        photocraft_raster::from_rgba_into(&fmt, *p, out);
-    }
-    let mut s = Surface::new(fmt);
+    buf.to_surface(fmt, buf.rect)
+}
+
+fn visible_bounds(buf: &photocraft_compose::Buffer) -> Rect {
+    let mut bounds = Rect::EMPTY;
     if !buf.rect.is_empty() {
-        s.write_region(buf.rect, &data);
+        for (y, row) in (buf.rect.y0..buf.rect.y1).zip(buf.px.chunks_exact(buf.rect.width() as usize)) {
+            let Some(first) = row.iter().position(|p| p[3] > 0.0) else { continue };
+            let last = row.iter().rposition(|p| p[3] > 0.0).unwrap_or(first);
+            let left = buf.rect.x0.saturating_add_unsigned(first as u32);
+            let right = buf.rect.x0.saturating_add_unsigned(last as u32 + 1);
+            bounds = bounds.union(&Rect::new(left, y, right, y + 1));
+        }
     }
-    s.prune();
-    s
+    bounds
 }
 
 /// A native RGB surface can be shared only when compositing cannot change its pixels.
@@ -211,6 +215,22 @@ fn native_source(doc: &Document, fmt: PixelFormat) -> Option<Surface> {
             let start = ((y - tile_rect.y0) as usize * photocraft_geom::TILE_SIZE as usize + (area.x0 - tile_rect.x0) as usize) * bpp;
             let end = start.checked_add(area.width() as usize * bpp)?;
             let row = tile.bytes().get(start..end)?;
+            // Integer RGB samples are always in [0, 1]. Only alpha can disqualify them.
+            match fmt.sample {
+                photocraft_color::SampleType::U8 => {
+                    if fmt.alpha && row.as_chunks::<4>().0.iter().any(|p| p[3] != u8::MAX) {
+                        return None;
+                    }
+                    continue;
+                }
+                photocraft_color::SampleType::U16 => {
+                    if fmt.alpha && row.as_chunks::<8>().0.iter().any(|p| p[6..] != [u8::MAX; 2]) {
+                        return None;
+                    }
+                    continue;
+                }
+                photocraft_color::SampleType::F32 => {}
+            }
             for pixel in row.chunks_exact(bpp) {
                 if fmt.alpha && photocraft_color::read_sample(pixel, fmt.sample, fmt.channels() - 1) != 1.0 {
                     return None;
@@ -292,6 +312,7 @@ pub fn stack_image(file_name: &str, bytes: &[u8], fmt: PixelFormat, mode: photoc
         photocraft_doc::StackMode::Variance => Stat::Variance,
     };
     let buf = photocraft_compose::Buffer { rect: bounds, px: photocraft_algo::stack::combine(&frames, stat) };
+    drop(frames);
     let img = SourceImage { surface: Arc::new(buffer_to_surface(&buf, fmt)), bounds };
     cache_put(key, img.clone());
     Ok(img)
@@ -636,21 +657,13 @@ pub fn layer_to_smart(doc: &Document, l: &Layer) -> Result<Layer> {
     let has_fx = any_layer(l, &|x| x.effects.enabled && !x.effects.items.is_empty());
     let region = subtree_bounds(l, canvas).union(&canvas).inflate(if has_fx { 256 } else { 0 });
     let buf = photocraft_compose::render(&sub, region);
-    let w = region.width() as usize;
-    let mut b = Rect::EMPTY;
-    for (i, p) in buf.px.iter().enumerate() {
-        if p[3] > 0.0 {
-            let (x, y) = (region.x0 + (i % w) as i32, region.y0 + (i / w) as i32);
-            b = b.union(&Rect::new(x, y, x + 1, y + 1));
-        }
-    }
+    let b = visible_bounds(&buf);
     if b.is_empty() {
         return Err(other("the layer is empty, so there is nothing to convert"));
     }
     let fmt = doc.pixel_format();
-    let mut cache = buffer_to_surface(&buf, fmt);
-    cache = photocraft_algo::resample::crop_surface(&cache, b);
-    cache.prune();
+    let cache = buf.to_surface(fmt, b);
+    drop(buf);
 
     shift_layer(&mut sub.layers[0], -b.x0, -b.y0);
     sub.size = Size::new(b.width(), b.height());
@@ -1175,9 +1188,11 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         spec!("layer.smartFilter.delete", "Delete Smart Filter", &[], r##"{"layer":id?,"index":u32?}"##, has_smart_filters, delete_filter),
         spec!("layer.smartFilter.move", "Move Smart Filter", &[], r##"{"layer":id?,"index":u32?,"to":u32}"##, has_smart_filters, move_filter),
+        spec!("layer.smartFilter.copy", "Copy Smart Filters", &[], r##"{"layer":id,"target":id,"index":u32?}"##, has_smart_filters, copy_filters::copy),
     ]
 }
 
+mod copy_filters;
 mod unpack;
 
 #[cfg(test)]
@@ -1190,3 +1205,6 @@ mod opaque_cache_tests_v78;
 #[cfg(test)]
 #[path = "smart_cmds/source_memory_tests_v89.rs"]
 mod source_memory_tests_v89;
+
+#[cfg(test)]
+mod conversion_tests_v141;

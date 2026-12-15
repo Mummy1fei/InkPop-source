@@ -63,15 +63,61 @@ impl Buffer {
     }
     /// Flatten over an opaque background colour.
     pub fn over_background(&self, bg: [f32; 3]) -> Buffer {
-        let mut out = self.clone();
-        for p in &mut out.px {
+        self.clone().into_over_background(bg)
+    }
+
+    /// Flatten an owned buffer in place, retaining its pixel allocation.
+    pub fn into_over_background(mut self, bg: [f32; 3]) -> Buffer {
+        for p in &mut self.px {
             let a = p[3];
             for i in 0..3 {
                 p[i] = p[i] * a + bg[i] * (1.0 - a);
             }
             p[3] = 1.0;
         }
-        out
+        self
+    }
+
+    /// Write only the final rectangle. RGB with alpha has the compositor's exact channel
+    /// layout, so the raster writer can quantize it directly without a second float image.
+    pub fn to_surface(&self, fmt: photocraft_color::PixelFormat, keep: Rect) -> Surface {
+        let mut s = Surface::new(fmt);
+        self.write_to(&mut s, keep, &mut Vec::new());
+        s.prune();
+        s
+    }
+
+    fn write_to(&self, s: &mut Surface, keep: Rect, scratch: &mut Vec<f32>) {
+        let fmt = s.format();
+        let area = keep.intersect(&self.rect);
+        if area.is_empty() {
+            return;
+        }
+        let rgba = fmt.mode == photocraft_color::ColorMode::Rgb && fmt.alpha;
+        if rgba && area == self.rect {
+            s.write_region(area, self.px.as_flattened());
+        } else {
+            let n = fmt.channels();
+            let width = area.width() as usize;
+            let left = area.x0.abs_diff(self.rect.x0) as usize;
+            let top = area.y0.abs_diff(self.rect.y0) as usize;
+            let rows = self.px.chunks_exact(self.rect.width() as usize).skip(top);
+            if !rgba {
+                scratch.resize(width * n, 0.0);
+            }
+            for (y, row) in (area.y0..area.y1).zip(rows) {
+                let pixels = &row[left..left + width];
+                let dst = Rect::new(area.x0, y, area.x1, y + 1);
+                if rgba {
+                    s.write_region(dst, pixels.as_flattened());
+                } else {
+                    for (p, out) in pixels.iter().zip(scratch.chunks_exact_mut(n)) {
+                        photocraft_raster::from_rgba_into(&fmt, *p, out);
+                    }
+                    s.write_region(dst, scratch);
+                }
+            }
+        }
     }
 }
 
@@ -229,19 +275,13 @@ pub fn band_rows_for(width: u32, requested: i32) -> i32 {
 /// so no full-size float composite is held. Tiles equal to the default pixel are pruned.
 pub fn flatten_to_surface(doc: &Document, fmt: photocraft_color::PixelFormat, background: Option<[f32; 3]>) -> Surface {
     let mut s = Surface::new(fmt);
-    let n = fmt.channels();
-    let mut data = Vec::new();
+    let mut scratch = Vec::new();
     let _ = render_bands(doc, doc.bounds(), 0, |band| -> Result<(), ()> {
         let band = match background {
-            Some(bg) => band.over_background(bg),
+            Some(bg) => band.into_over_background(bg),
             None => band,
         };
-        data.clear();
-        data.resize(band.px.len() * n, 0.0);
-        for (p, out) in band.px.iter().zip(data.chunks_exact_mut(n)) {
-            photocraft_raster::from_rgba_into(&fmt, *p, out);
-        }
-        s.write_region(band.rect, &data);
+        band.write_to(&mut s, band.rect, &mut scratch);
         Ok(())
     });
     s.prune();

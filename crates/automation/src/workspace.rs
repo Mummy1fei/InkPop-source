@@ -255,7 +255,8 @@ fn params_contain_ambient_path(id: &str, params: &Value) -> bool {
     let keys: &[&str] = match id {
         "image.adjustments.colorLookup" | "layer.newAdjustmentLayer.colorLookup" | "layer.setAdjustment" => &["file"],
         "filter.distort.displace" => &["mapPath"],
-        "layer.quickExportAsPng" | "layer.exportAs" | "image.applyDataSet" => &["path"],
+        "layer.quickExportAsPng" => &["path", "directory"],
+        "layer.exportAs" | "image.applyDataSet" => &["path"],
         "image.mode.rgb" | "image.mode.grayscale" | "image.mode.cmyk" | "image.mode.lab" => &["profile"],
         "edit.assignProfile" | "edit.convertToProfile" | "edit.profileInfo" | "view.proofSetup" | "view.gamutWarning" => &["profile"],
         "edit.colorSettings" => &["workingRgb", "workingCmyk", "workingGray"],
@@ -265,7 +266,7 @@ fn params_contain_ambient_path(id: &str, params: &Value) -> bool {
         params
             .get(*key)
             .and_then(Value::as_str)
-            .is_some_and(|value| if matches!(*key, "file" | "mapPath" | "path") { !value.is_empty() } else { looks_like_path(value) })
+            .is_some_and(|value| if matches!(*key, "file" | "mapPath" | "path" | "directory") { !value.is_empty() } else { looks_like_path(value) })
     })
 }
 
@@ -607,6 +608,7 @@ mod tests {
     fn registry_filesystem_path_params_are_classified() {
         let probe = serde_json::json!({
             "path": "/outside/photocraft-probe",
+            "directory": "outside",
             "file": "/outside/photocraft-probe.icc",
             "mapPath": "/outside/photocraft-probe.png",
             "profile": "/outside/photocraft-probe.icc",
@@ -668,7 +670,34 @@ mod tests {
         ) {
             return false;
         }
-        params.to_ascii_lowercase().contains("path")
+        let params = params.to_ascii_lowercase();
+        params.contains("path") || params.contains("\"directory\"")
+    }
+
+    #[test]
+    fn layer_quick_export_checks_both_ambient_path_forms() {
+        use serde_json::json;
+
+        let id = "layer.quickExportAsPng";
+        for params in
+            [json!({"layer": 1, "path": "single.png"}), json!({"layers": [1, 2], "directory": "relative"}), json!({"layers": [1, 2], "directory": "/outside/"})]
+        {
+            assert!(authorize_engine_command(id, &params).is_err());
+            assert!(authorize_desktop_engine_command(id, &params).is_err());
+            assert!(authorize_engine_step(id, &params).is_err());
+            assert!(authorize_desktop_engine_step(id, &params).is_err());
+        }
+        assert!(authorize_desktop_engine_command(id, &json!({})).is_ok());
+
+        let mut session = photocraft_engine::Session::new();
+        session.authorize = Some(authorize_desktop_engine_step);
+        session.actions.list.push(photocraft_engine::actions_cmds::Action {
+            name: "Export".into(),
+            steps: vec![(id.into(), json!({"layers":[1,2], "directory": "relative"}))],
+        });
+        let playback = session.execute("actions.play", json!({"action": "Export"})).unwrap();
+        assert_eq!(playback["ran"], 0);
+        assert!(playback["failed"]["error"].as_str().unwrap().contains("ambient filesystem paths"));
     }
 
     #[test]

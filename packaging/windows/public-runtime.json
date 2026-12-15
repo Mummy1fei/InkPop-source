@@ -54,6 +54,10 @@
     "assets/icons/LICENSE-lucide.txt",
     "assets/icons/LICENSE-noun-magnetic-lasso.txt",
     "assets/icons/LICENSE-cursor-lasso.txt",
-    "crates/ui-egui/src/i18n/LICENSE-translations.txt"
+    "crates/ui-egui/src/i18n/LICENSE-translations.txt",
+    "packaging/windows/LICENSE-windows-registry-MIT.txt",
+    "crates/algo/assets/fotufilm/NOTICE.txt",
+    "crates/algo/assets/fotufilm/CC-BY-SA-4.0.txt",
+    "crates/algo/assets/fotufilm/PROVENANCE.json"
   ]
 }

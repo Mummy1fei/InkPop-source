@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 
 use crate::error::{PsdError, Result};
 use crate::header::{Version, row_bytes};
-use crate::io::{Reader, WriteExt};
+use crate::io::Reader;
 
 /// Maximum number of decoded bytes a single decode call may produce: 8 GiB on
 /// 64-bit targets, 2 GiB elsewhere (the same budget as `photocraft-codecs`'
@@ -70,6 +70,22 @@ pub mod packbits {
     /// Encodes one row, appending to `out`. Never emits the `-128` no-op.
     pub fn encode(src: &[u8], out: &mut Vec<u8>) {
         let n = src.len();
+        if n >= 128 {
+            // Alpha and flat-colour rows are often constant. Comparing fixed-width
+            // blocks lets the compiler vectorize the scan.
+            let value = src[0];
+            let (blocks, tail) = src.as_chunks::<16>();
+            if blocks.iter().all(|b| *b == [value; 16]) && tail.iter().all(|&b| b == value) {
+                for _ in 0..n / 128 {
+                    out.extend_from_slice(&[129, value]);
+                }
+                let rest = n % 128;
+                if rest > 0 {
+                    out.extend_from_slice(&[(1i16 - rest as i16) as u8, value]);
+                }
+                return;
+            }
+        }
         let mut i = 0;
         while i < n {
             // Length of the run starting at i.
@@ -327,11 +343,10 @@ fn encode_rle(decoded: &[u8], layout: &PlaneLayout) -> Result<Vec<u8>> {
     let rb = layout.row_bytes();
     let cs = layout.count_size();
     let mut out = vec![0u8; rows * cs];
-    let mut enc = Vec::new();
     for row in 0..rows {
-        let start = enc.len();
-        packbits::encode(&decoded[row * rb..(row + 1) * rb], &mut enc);
-        let n = enc.len() - start;
+        let start = out.len();
+        packbits::encode(&decoded[row * rb..(row + 1) * rb], &mut out);
+        let n = out.len() - start;
         if cs == 2 {
             let n = u16::try_from(n).map_err(|_| PsdError::LimitExceeded("RLE row exceeds 65535 bytes (use PSB)"))?;
             out[row * 2..row * 2 + 2].copy_from_slice(&n.to_be_bytes());
@@ -340,7 +355,6 @@ fn encode_rle(decoded: &[u8], layout: &PlaneLayout) -> Result<Vec<u8>> {
             out[row * 4..row * 4 + 4].copy_from_slice(&n.to_be_bytes());
         }
     }
-    out.put(&enc);
     Ok(out)
 }
 

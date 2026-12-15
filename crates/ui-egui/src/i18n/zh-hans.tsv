@@ -1724,6 +1724,7 @@
 	Allow scripts to connect	允许脚本连接
 	Always	始终
 	Always create smart objects when placing	置入时始终创建智能对象
+	Enter Free Transform after placing	置入后进入自由变换
 	Animated zoom	动画缩放
 	Apply auto tone	应用自动色调
 	Ask	询问
@@ -1962,6 +1963,7 @@ cameraRaw	Blending	混合
 	Add a mask  (from the selection; {key} inverts)	添加蒙版  （基于选区；{key} 反相）
 	Add to selection  ({key})	添加到选区  （{key}）
 	Click the first point or press {key} to close · Esc cancels	单击起点或按 {key} 闭合 · Esc 取消
+	Tap {key} to close · Esc cancels	轻按 {key} 闭合 · Esc 取消
 	Click to add a point · drag off or {key}-click or Delete to remove	单击添加点 · 拖离、按 {key} 单击或按 Delete 移除
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	单击应用，按 {key} 单击清除覆盖设置，双击打开样式选项
 	Click to zoom in  ·  {key}-click to zoom out  ·  drag right/left to zoom in/out	单击放大  ·  按 {key} 单击缩小  ·  向右或向左拖动以放大或缩小
@@ -2583,3 +2585,66 @@ cameraRaw	Blending	混合
 	Drag the center to move, the edge to resize, or just outside to rotate.	拖动中心可移动，拖动边缘可缩放，在边缘外侧拖动可旋转。
 	Drag in the direction of the gradient.	沿渐变方向拖动。
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	拖动端点调整渐变，拖动中点可移动。
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	选择图层 PNG 的保存文件夹
+	Layer PNG folder export is unavailable on this platform	此平台暂不支持将多个图层导出到文件夹
+	The document selected for PNG export is no longer active	要导出 PNG 的文档已不再处于活动状态
+	Exported {exported} layers as PNG	已将 {exported} 个图层导出为 PNG
+	Exported {exported} of {requested} layers as PNG	已将 {requested} 个图层中的 {exported} 个导出为 PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	光学
+cameraRaw	Distortion	扭曲度
+cameraRaw	Chromatic Aberration	色差
+cameraRaw	Lens Blur	镜头模糊
+cameraRaw	Blur Amount	模糊量
+cameraRaw	Bokeh Shape	散景形状
+cameraRaw	Circle	圆形
+cameraRaw	Hexagon	六边形
+cameraRaw	Octagon	八边形
+cameraRaw	Bokeh Boost	散景增强
+cameraRaw	Focus Range	焦点范围
+cameraRaw	Pick Focus Point	在画面中选取焦点
+cameraRaw	Click the image to set focus.	点击图像设置焦点。
+cameraRaw	Focus X	焦点 X
+cameraRaw	Focus Y	焦点 Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	径向缩放色彩通道，产生彩色边缘。正值放大红色通道并缩小蓝色通道，负值反转方向。
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	正值使画面中部向外扩张，负值使中部向内收缩。图像四边保持固定。
+cameraRaw	Film Simulation	胶片模拟
+cameraRaw	Fotufilm color and tone profiles	Fotufilm 的颜色与色调配置
+cameraRaw	Color Negative	彩色负片
+cameraRaw	Color Reversal	彩色反转片
+cameraRaw	Black and White	黑白胶片
+cameraRaw	Motion Picture	电影胶片
+cameraRaw	Instant Film	即时成像胶片
+cameraRaw	Infrared Film	红外胶片
+cameraRaw	No matching film stocks	没有匹配的胶片
+cameraRaw	Film adjustments	胶片微调
+cameraRaw	Reset sliders	重置滑块
+cameraRaw	Tone strength	明暗强度
+cameraRaw	Color strength	色彩强度
+cameraRaw	Fade	褪色
+cameraRaw	Warmth	冷暖
+cameraRaw	Highlight softness	高光柔化
+	Copy Layer Mask	复制图层蒙版
+	The target layer already has a mask.	目标图层已有蒙版。
+	The target layer is locked.	目标图层已锁定。
+cameraRaw	Film & Lens Glow	胶片与镜头光晕
+cameraRaw	Film halation	胶片红晕
+cameraRaw	Lens bloom	镜头柔光
+cameraRaw	Horizontal streak	横向拉丝
+cameraRaw	Glow radius (px)	光晕半径 (像素)
+cameraRaw	Highlight threshold	高光阈值
+cameraRaw	Add to Film Favorites	收藏此胶片
+cameraRaw	Remove from Film Favorites	取消收藏此胶片
+cameraRaw	Show favorite films only	仅显示收藏的胶片
+cameraRaw	Favorites	收藏
+	Film Halation	胶片红晕
+	Lens Bloom	镜头柔光
+	Lens Streak	横向拉丝
+	Glow Radius	光晕半径 (像素)
+	Glow Threshold	高光阈值
+	Copy Smart Filter	复制智能滤镜
+	Copy Smart Filters	复制整组智能滤镜
+	Choose another smart object.	请选择另一个智能对象。

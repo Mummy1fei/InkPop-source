@@ -338,14 +338,10 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
         }
         "file.export.exportAs" => Ok(json!({"dialog": crate::export_dialog::open(app)?})),
         "file.export.quickExportAsPng" => crate::export_dialog::quick_export_png(app),
-        // Layer › Export As… / Quick Export as PNG: the export pipeline on just the active layer.
-        l if matches!(l, "layer.exportAs" | "layer.quickExportAsPng") && params.as_object().is_none_or(|o| o.is_empty()) => {
+        "layer.quickExportAsPng" if params.as_object().is_none_or(|o| o.is_empty()) => crate::export_dialog::quick_export_selected_png(app),
+        "layer.exportAs" if params.as_object().is_none_or(|o| o.is_empty()) => {
             let layer = app.session.active().and_then(|d| d.active_layer).ok_or("no active layer")?;
-            if l == "layer.exportAs" {
-                Ok(json!({"dialog": crate::export_dialog::open_layer(app, layer)?}))
-            } else {
-                crate::export_dialog::quick_export_layer_png(app, layer)
-            }
+            Ok(json!({"dialog": crate::export_dialog::open_layer(app, layer)?}))
         }
         "layer.layerStyle.blendingOptions" if params.as_object().is_none_or(|o| o.is_empty()) => {
             crate::layer_style::open(app, Some(crate::layer_style::BLENDING)).map(|d| json!({"dialog": d})).ok_or_else(|| "no active layer".to_string())
@@ -413,7 +409,9 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
                 _ => &mut e.lock_guides,
             };
             *slot = !*slot;
-            Ok(json!(*slot))
+            let on = *slot;
+            crate::prefs_ui::remember_view_settings(app);
+            Ok(json!(on))
         }
         "edit.freeTransform"
         | "edit.transform.scale"
@@ -713,64 +711,74 @@ const PLACE_AFTER: &[(&str, &str)] = &[
     ("window.toggle.brushFavorites", "window.panel.toolPresets"),
 ];
 
+// Only immutable registry data belongs here. In particular, never retain document,
+// plug-in, language, workspace or preference state across animation frames.
+struct MenuTemplate {
+    id: &'static str,
+    label: &'static str,
+    path: &'static [&'static str],
+    shortcut: Option<String>,
+    live: bool,
+    engine_extra: bool,
+}
+
+fn menu_templates() -> &'static [MenuTemplate] {
+    static TREE: std::sync::OnceLock<Vec<MenuTemplate>> = std::sync::OnceLock::new();
+    TREE.get_or_init(|| {
+        let mut items: Vec<_> = crate::menu_catalog::CATALOG
+            .iter()
+            .map(|&(path, label, sc, id)| {
+                let live = is_live(id);
+                MenuTemplate {
+                    id,
+                    label,
+                    path,
+                    shortcut: if live { crate::shortcuts::default_shortcut(id) } else { sc.map(Into::into) },
+                    live,
+                    engine_extra: false,
+                }
+            })
+            .collect();
+        let ui = UI_COMMANDS.iter().map(|&(id, label, path, sc)| (id, label, path, sc, false));
+        let engine = photocraft_engine::command_specs().iter().filter(|c| !c.menu.is_empty()).map(|c| (c.id, c.label, c.menu, c.shortcut, true));
+        for (id, label, path, sc, engine_extra) in ui.chain(engine) {
+            // The catalogued clipping row already changes to Release for a clipped layer.
+            if id == "layer.releaseClippingMask"
+                || items.iter().any(|i| i.id == id || (i.path == path && i.label.trim_end_matches('…') == label.trim_end_matches('…')))
+            {
+                continue;
+            }
+            let after = PLACE_AFTER.iter().find(|(command, _)| *command == id).and_then(|(_, a)| items.iter().position(|i| i.id == *a));
+            let at = after.or_else(|| items.iter().rposition(|i| i.path.first() == path.first())).map_or(items.len(), |p| p + 1);
+            items.insert(at, MenuTemplate { id, label, path, shortcut: sc.map(Into::into), live: true, engine_extra });
+        }
+        items
+    })
+}
+
 pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {
-    // 1) Photoshop's full menu tree, in Photoshop order; live where we implement the command.
-    let known = is_live;
-    let mut items: Vec<MenuItem> = crate::menu_catalog::CATALOG
+    menu_branch(app, None)
+}
+
+/// All visible depths of a native cascade share one top-level menu. Help search
+/// and other consumers that span the whole tree use the unfiltered form.
+pub(super) fn menu_branch(app: &PhotocraftApp, top: Option<&str>) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = menu_templates()
         .iter()
-        .map(|&(path, label, sc, id)| MenuItem {
-            id: id.to_string(),
-            label: if id == "layer.createClippingMask" { crate::layer_row_ui::clipping::active_label(app).to_string() } else { label.to_string() },
-            path: path.iter().map(|s| s.to_string()).collect(),
-            // A live item shows the shortcut that runs it ([`crate::shortcut_dispatch::bindings`]
-            // prefers the command's own over the catalogue's): Undo ⌘Z, Copy ⌘C, Hide Layers ⌘,.
-            shortcut: if known(id) { crate::shortcuts::default_shortcut(id) } else { sc.map(Into::into) },
-            enabled: known(id) && is_enabled(app, id),
-            checked: checked(app, id),
+        .filter(|row| top.is_none_or(|name| row.path.first() == Some(&name)))
+        .map(|row| MenuItem {
+            id: row.id.into(),
+            label: if row.id == "layer.createClippingMask" { crate::layer_row_ui::clipping::active_label(app).into() } else { row.label.into() },
+            path: row.path.iter().map(|s| s.to_string()).collect(),
+            shortcut: row.shortcut.clone(),
+            enabled: row.live && is_enabled(app, row.id),
+            checked: if row.engine_extra { None } else { checked(app, row.id) },
             color: None,
         })
         .collect();
-    // 2) Our commands that Photoshop's tree doesn't list (or lists under another id).
-    let mut extra: Vec<MenuItem> = Vec::new();
-    for &(id, label, path, sc) in UI_COMMANDS {
-        extra.push(MenuItem {
-            id: id.into(),
-            label: label.into(),
-            path: path.iter().map(|s| s.to_string()).collect(),
-            shortcut: sc.map(Into::into),
-            enabled: is_enabled(app, id),
-            checked: checked(app, id),
-            color: None,
-        });
+    if items.iter().any(|item| item.id == "plugin.install") {
+        crate::plugin_ui::insert_menu_items(app, &mut items);
     }
-    for c in photocraft_engine::command_specs().iter().filter(|c| !c.menu.is_empty()) {
-        extra.push(MenuItem {
-            id: c.id.into(),
-            label: c.label.into(),
-            path: c.menu.iter().map(|s| s.to_string()).collect(),
-            shortcut: c.shortcut.map(Into::into),
-            enabled: is_enabled(app, c.id),
-            checked: None,
-            color: None,
-        });
-    }
-    for e in extra {
-        // The catalogued clipping row already changes to Release for a clipped layer.
-        // Keep the explicit engine command available without adding a second menu row.
-        if e.id == "layer.releaseClippingMask" {
-            continue;
-        }
-        let dup = items.iter().any(|i| i.id == e.id || (i.path == e.path && i.label.trim_end_matches('…') == e.label.trim_end_matches('…')));
-        if !dup {
-            // Insert after the item it belongs next to, else after the last item of the same
-            // top-level menu, keeping menus contiguous.
-            let top = e.path.first().cloned();
-            let after = PLACE_AFTER.iter().find(|(id, _)| *id == e.id).and_then(|(_, a)| items.iter().position(|i| i.id == *a));
-            let at = after.or_else(|| items.iter().rposition(|i| i.path.first() == top.as_ref())).map_or(items.len(), |p| p + 1);
-            items.insert(at, e);
-        }
-    }
-    crate::plugin_ui::insert_menu_items(app, &mut items);
     // File › Open Recent: a dynamic submenu of recently opened files (inserted after "Open As…").
     if let Some(after) = items.iter().position(|i| i.id == "file.openAs") {
         let rp: Vec<String> = vec!["File".into(), "Open Recent".into()];
@@ -1297,6 +1305,29 @@ mod tests {
         assert!(!c.closed && !c.collapsed && app.ui.panels.properties);
         let st = app.session.active().unwrap();
         assert!(matches!(st.doc.layer(st.active_layer.unwrap()).unwrap().content, photocraft_doc::LayerContent::Adjustment(_)));
+    }
+
+    #[test]
+    fn native_menu_branches_follow_the_full_tree_and_refresh_live_state() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        for with_doc in [false, true] {
+            if with_doc {
+                app.run("file.new", json!({"width":32,"height":32})).unwrap();
+                app.ui.recent_files.push("branch-test.psd".into());
+            }
+            let full = menu_items(&app);
+            for name in TOP_MENUS {
+                let branch = menu_branch(&app, Some(name));
+                let belongs = |item: &&MenuItem| item.path.first().is_some_and(|s| s == name);
+                let expected: Vec<_> = full.iter().filter(belongs).collect();
+                let actual: Vec<_> = branch.iter().filter(belongs).collect();
+                assert_eq!(json!(actual), json!(expected), "{name}");
+                if name == "File" {
+                    assert_eq!(branch.iter().any(|i| i.id == "file.openRecent.0"), with_doc);
+                    assert_eq!(branch.iter().find(|i| i.id == "file.close").unwrap().enabled, with_doc);
+                }
+            }
+        }
     }
 
     #[test]

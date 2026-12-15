@@ -3,9 +3,23 @@
 //! minimum width the ones that still don't fit move into a » chevron menu at the end of the
 //! strip. The selected tab always stays on the strip, and no tab ever runs under the menu button.
 
-use egui::{CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{self, Tokens};
+
+pub(crate) fn selection(ui: &Ui, response: &Response, active: bool) -> f32 {
+    ui.ctx().animate_bool_with_time_and_easing(response.id.with("tab-selection"), active, 0.14, egui::emath::easing::cubic_in_out)
+}
+
+pub(crate) fn blend(from: Color32, to: Color32, fraction: f32) -> Color32 {
+    if fraction <= 0.0 {
+        from
+    } else if fraction >= 1.0 {
+        to
+    } else {
+        egui::lerp(egui::Rgba::from(from)..=egui::Rgba::from(to), fraction).into()
+    }
+}
 
 /// Which tabs a strip shows, at what widths, and which overflow into the chevron menu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -138,10 +152,16 @@ fn tabs_in(
     if !f.overflow.is_empty() {
         let r = Rect::from_min_size(pos2(x, area.top()), vec2(CHEVRON_W, area.height()));
         let resp = ui.interact(r, id.with("tab-overflow"), Sense::click());
-        if resp.hovered() {
-            ui.painter().rect_filled(r.shrink2(vec2(1.0, 3.0)), t.radius_sm, t.hover.gamma_multiply(0.6));
-        }
-        crate::icons::paint(ui, r, "chevrons-right", 12.0, if resp.hovered() { t.text } else { t.text_dim });
+        let fill_rect = r.shrink2(vec2(1.0, 3.0));
+        let tint = if t.kind.is_studio() {
+            crate::icons::studio_control_chrome(ui, fill_rect, &t, &resp, false, t.text_dim)
+        } else if resp.hovered() {
+            ui.painter().rect_filled(fill_rect, t.radius_sm, t.hover.gamma_multiply(0.6));
+            t.text
+        } else {
+            t.text_dim
+        };
+        crate::icons::paint(ui, r, "chevrons-right", 12.0, tint);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("More panels")));
         let resp = resp.on_hover_text(tl!("More panels"));
         egui::Popup::menu(&resp).show(|ui| {
@@ -177,18 +197,10 @@ pub fn pro_tabs(ui: &mut Ui, id: egui::Id, strip: Rect, menu_left: f32, tabs: &[
         40.0,
         |i| i == sel && !collapsed,
         |ui, r, i, galley, resp, active| {
-            if active {
-                ui.painter().rect_filled(r, CornerRadius { nw: if i == 0 { 3 } else { 0 }, ne: 0, sw: 0, se: 0 }, t.card);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, t.hover.gamma_multiply(0.4));
-            }
-            let color = if active {
-                t.text
-            } else if resp.hovered() {
-                t.text_dim
-            } else {
-                t.text_faint
-            };
+            let fraction = selection(ui, resp, active);
+            let fill = blend(if resp.hovered() { t.hover.gamma_multiply(0.4) } else { Color32::TRANSPARENT }, t.card, fraction);
+            ui.painter().rect_filled(r, CornerRadius { nw: if i == 0 && fraction > 0.0 { 3 } else { 0 }, ne: 0, sw: 0, se: 0 }, fill);
+            let color = blend(if resp.hovered() { t.text_dim } else { t.text_faint }, t.text, fraction);
             ui.painter().galley_with_override_text_color(r.center() - galley.size() / 2.0, galley, color);
         },
     )
@@ -211,15 +223,20 @@ pub fn pill_tabs(ui: &mut Ui, id: egui::Id, area: Rect, tabs: &[&str], selected:
         |ui, r, _, galley, resp, active| {
             // 2 pt between pills, as the old horizontal layout had.
             let r = Rect::from_min_max(r.min, pos2((r.right() - 2.0).max(r.left()), r.bottom()));
-            if active {
+            let color = if t.kind.is_studio() {
+                crate::icons::studio_tab_chrome(ui, r, &t, resp, active, t.text_dim)
+            } else if active {
                 crate::widgets::surface(ui, r, t.hover, true);
                 if !t.bevel {
                     ui.painter().rect_stroke(r, t.radius_sm, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
                 }
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, t.radius_sm, t.hover.gamma_multiply(0.6));
-            }
-            let color = if active { t.text } else { t.text_dim };
+                t.text
+            } else {
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, t.radius_sm, t.hover.gamma_multiply(0.6));
+                }
+                t.text_dim
+            };
             ui.painter().galley_with_override_text_color(r.center() - galley.size() / 2.0, galley, color);
         },
     )

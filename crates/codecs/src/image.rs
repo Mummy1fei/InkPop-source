@@ -391,29 +391,7 @@ impl Image {
         if layout == self.layout && sample == self.sample {
             return self.clone();
         }
-        let data = if sample == self.sample && !self.layout.has_alpha() && layout == self.layout.with_alpha() {
-            // Fast path (opening any opaque file): copy the samples, append an opaque alpha.
-            let bps = sample.bytes();
-            let src = self.layout.channels() * bps;
-            let one: Vec<u8> = match sample {
-                SampleType::U8 => vec![u8::MAX],
-                SampleType::U16 => u16::MAX.to_ne_bytes().to_vec(),
-                SampleType::F16 => f16::ONE.to_bits().to_ne_bytes().to_vec(),
-                SampleType::F32 => 1.0f32.to_ne_bytes().to_vec(),
-            };
-            let mut out = Vec::with_capacity(self.data.len() / src * (src + bps));
-            for px in self.data.chunks_exact(src) {
-                out.extend_from_slice(px);
-                out.extend_from_slice(&one);
-            }
-            out
-        } else if layout == self.layout {
-            quantize(&self.to_normalized(), sample)
-        } else {
-            let src = self.to_normalized();
-            let values = convert_layout(&src, self.layout, layout);
-            quantize(&values, sample)
-        };
+        let data = self.convert_bytes(self.data(), layout, sample);
         Image {
             width: self.width,
             height: self.height,
@@ -423,6 +401,50 @@ impl Image {
             icc: if layout.same_model(self.layout) { self.icc.clone() } else { None },
             meta: self.meta.clone(),
             warnings: self.warnings.clone(),
+        }
+    }
+
+    /// Convert a band of complete rows without first copying the source pixels
+    /// or the image metadata. Output bytes are interleaved in native endianness.
+    pub fn convert_rows(&self, rows: std::ops::Range<u32>, layout: ChannelLayout, sample: SampleType) -> Result<Vec<u8>, CodecError> {
+        if rows.start > rows.end || rows.end > self.height {
+            return Err(CodecError::InvalidImage("row range outside image".into()));
+        }
+        let len =
+            |h, l, s| byte_len(self.width, h, l, s).filter(|&n| n <= isize::MAX as usize).ok_or_else(|| CodecError::InvalidImage("row size overflow".into()));
+        let start = len(rows.start, self.layout, self.sample)?;
+        let end = len(rows.end, self.layout, self.sample)?;
+        len(rows.end - rows.start, layout, sample)?;
+        let bytes = self.data.get(start..end).ok_or_else(|| CodecError::InvalidImage("truncated image rows".into()))?;
+        Ok(self.convert_bytes(bytes, layout, sample))
+    }
+
+    fn convert_bytes(&self, src_bytes: &[u8], layout: ChannelLayout, sample: SampleType) -> Vec<u8> {
+        if layout == self.layout && sample == self.sample {
+            return src_bytes.to_vec();
+        }
+        if sample == self.sample && !self.layout.has_alpha() && layout == self.layout.with_alpha() {
+            // Fast path (opening any opaque file): copy the samples, append an opaque alpha.
+            let bps = sample.bytes();
+            let src = self.layout.channels() * bps;
+            let one: Vec<u8> = match sample {
+                SampleType::U8 => vec![u8::MAX],
+                SampleType::U16 => u16::MAX.to_ne_bytes().to_vec(),
+                SampleType::F16 => f16::ONE.to_bits().to_ne_bytes().to_vec(),
+                SampleType::F32 => 1.0f32.to_ne_bytes().to_vec(),
+            };
+            let mut out = Vec::with_capacity(src_bytes.len() / src * (src + bps));
+            for px in src_bytes.chunks_exact(src) {
+                out.extend_from_slice(px);
+                out.extend_from_slice(&one);
+            }
+            out
+        } else if layout == self.layout {
+            quantize(&to_normalized(src_bytes, self.sample), sample)
+        } else {
+            let src = to_normalized(src_bytes, self.sample);
+            let values = convert_layout(&src, self.layout, layout);
+            quantize(&values, sample)
         }
     }
 
@@ -540,6 +562,24 @@ pub(crate) fn convert_layout(src: &[f32], from: ChannelLayout, to: ChannelLayout
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn borrowed_bands_match_full_conversion() {
+        for layout in ChannelLayout::ALL {
+            for sample in SampleType::ALL {
+                let n = 7 * 5 * layout.channels() * sample.bytes();
+                let img = Image::from_raw(7, 5, layout, sample, (0..n).map(|i| (i * 37) as u8).collect()).unwrap();
+                for target in [sample, SampleType::F32] {
+                    let expected = img.convert(layout.with_alpha(), target);
+                    let mut actual = img.convert_rows(0..3, layout.with_alpha(), target).unwrap();
+                    actual.extend(img.convert_rows(3..5, layout.with_alpha(), target).unwrap());
+                    assert_eq!(actual, expected.data());
+                    assert!(img.convert_rows(5..5, layout, sample).unwrap().is_empty());
+                    assert!(img.convert_rows(2..6, layout, sample).is_err());
+                }
+            }
+        }
+    }
+
     #[test]
     fn adding_alpha_fast_path_matches_the_general_conversion() {
         for sample in SampleType::ALL {

@@ -357,10 +357,7 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("mergedOnly").and_then(Value::as_bool).unwrap_or(false) {
         let buf = photocraft_compose::flatten(&doc);
         let fmt = doc.pixel_format();
-        let mut surf = Surface::new(fmt);
-        let vals: Vec<f32> = buf.px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
-        surf.write_region(doc.bounds(), &vals);
-        surf.prune();
+        let surf = buf.to_surface(fmt, buf.rect);
         doc.layers = vec![Layer::new("Background", LayerContent::Raster(surf))];
     }
     for_each_layer(&mut doc.layers, &mut |l| l.id = photocraft_doc::LayerId::fresh());

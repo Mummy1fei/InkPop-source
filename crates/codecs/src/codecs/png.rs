@@ -253,11 +253,15 @@ fn parallel_idat(data: &[u8], w: usize, h: usize, bpp: usize, level: PngCompress
             .map(|_| {
                 sc.spawn(|| {
                     let mut out: Vec<Band> = Vec::new();
+                    // Allocate only after claiming a band. Every filter overwrites the scratch row.
+                    let mut filtered = Vec::new();
+                    let mut scratch = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(&(y0, y1)) = bands.get(i) else { break };
-                        let mut filtered = Vec::with_capacity((y1 - y0) * (stride + 1));
-                        let mut scratch = vec![0u8; stride];
+                        filtered.clear();
+                        filtered.reserve((y1 - y0) * (stride + 1));
+                        scratch.resize(stride, 0u8);
                         for y in y0..y1 {
                             let row = &data[y * stride..(y + 1) * stride];
                             let prev = (y > 0).then(|| &data[(y - 1) * stride..y * stride]);
@@ -436,6 +440,22 @@ mod indexed_tests {
 #[cfg(test)]
 mod parallel_tests {
     use super::*;
+
+    #[test]
+    fn filter_overwrites_reused_scratch() {
+        let row: Vec<_> = (0..=255_u8).collect();
+        let prev: Vec<_> = row.iter().rev().copied().collect();
+        let mut reused = vec![0xab; row.len()];
+        for above in [None, Some(prev.as_slice())] {
+            for bpp in [1, 2, 3, 4, 6, 8] {
+                let mut expected = Vec::new();
+                let mut actual = Vec::new();
+                filter_row(&row, above, bpp, &mut vec![0; row.len()], &mut expected);
+                filter_row(&row, above, bpp, &mut reused, &mut actual);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn adler_combine_matches_one_pass() {

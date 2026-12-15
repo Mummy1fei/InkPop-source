@@ -27,6 +27,7 @@ use crate::{EngineError, Result, Session};
 
 pub mod document_presets;
 pub mod palette;
+pub mod view;
 
 /// A string-valued choice enum with its JSON names (used to validate `prefs.set` and to fill
 /// dropdowns in the Preferences dialog).
@@ -190,6 +191,8 @@ pub struct General {
     pub resize_image_during_place: bool,
     /// Default for GUI picker/drop placement. Explicit engine placement keeps its own default.
     pub always_create_smart_objects_when_placing: bool,
+    /// GUI placement optionally opens an interactive confirmation and transform.
+    pub transform_after_placing: bool,
     /// Internal migration marker. Old serialized General sections without this field are 0;
     /// a fresh default is 1, so a later explicit smart-object choice is never reset.
     #[serde(default)]
@@ -211,6 +214,7 @@ impl Default for General {
             export_clipboard: true,
             resize_image_during_place: true,
             always_create_smart_objects_when_placing: false,
+            transform_after_placing: false,
             place_mode_version: 1,
             zoom_with_scroll_wheel: false,
             animated_zoom: true,
@@ -804,6 +808,8 @@ pub struct Preferences {
     pub transparency_and_gamut: TransparencyAndGamut,
     pub units_and_rulers: UnitsAndRulers,
     pub guides_grid_and_slices: GuidesGridAndSlices,
+    /// Application-wide overlay and snapping choices from the View menu.
+    pub view_settings: view::ViewSettings,
     pub plug_ins: PlugIns,
     #[serde(rename = "type")]
     pub type_: TypePrefs,

@@ -2,19 +2,24 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use egui::emath::GuiRounding as _;
 use egui::{Color32, Rect, Sense, TextureHandle, pos2, vec2};
 
-use crate::{PhotocraftApp, theme::Tokens};
+use crate::{PhotocraftApp, RecentThumbnail, theme::Tokens};
 
 const RECENT_LIMIT: usize = 100;
+const VISIBLE_LIMIT: usize = 20;
 const GAP: f32 = 16.0;
 const CAPTION_HEIGHT: f32 = 28.0;
+const MIN_PREVIEW_SIDE: f32 = 112.0;
+const MAX_PREVIEW_SIDE: f32 = 248.0;
+const RECHECK_SECONDS: f64 = 5.0;
 
 struct Pending {
     path: String,
-    receiver: Receiver<Option<egui::ColorImage>>,
+    receiver: Receiver<RecentThumbnail>,
     invalidated: bool,
 }
 
@@ -23,11 +28,17 @@ struct Preview {
     has_alpha: bool,
 }
 
+struct Cached {
+    missing: bool,
+    preview: Option<Preview>,
+    checked_at: f64,
+}
+
 /// At most the recent-list limit of completed previews and one request. Failures are cached too:
 /// neither a missing file nor an unsupported format is retried every frame.
 #[derive(Default)]
 pub(crate) struct HomeState {
-    cache: HashMap<String, Option<Preview>>,
+    cache: HashMap<String, Cached>,
     checker: Option<TextureHandle>,
     pending: Option<Pending>,
     last_frame: Option<u64>,
@@ -43,7 +54,7 @@ impl HomeState {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: u64, recent: &[String], service: Option<&crate::RecentThumbnailFn>) {
+    fn update(&mut self, ctx: &egui::Context, frame: u64, recent: &[String], limit: usize, service: Option<&crate::RecentThumbnailFn>) {
         // A document was shown between Home frames. Recheck the service once;
         // its path/mtime/length cache determines whether pixels need rebuilding.
         if self.last_frame.is_some_and(|previous| frame > previous.saturating_add(1)) {
@@ -54,17 +65,26 @@ impl HomeState {
         }
         self.last_frame = Some(frame);
         self.cache.retain(|path, _| recent.contains(path));
-        if let Some(pending) = &self.pending {
-            let ready = match pending.receiver.try_recv() {
+        let now = ctx.input(|input| input.time);
+        while let Some(pending) = &self.pending {
+            let image = match pending.receiver.try_recv() {
                 Ok(image) => Some(image),
-                Err(TryRecvError::Disconnected) => Some(None),
+                Err(TryRecvError::Disconnected) => Some(RecentThumbnail::Available(None)),
                 Err(TryRecvError::Empty) => None,
             };
-            if let Some(image) = ready {
+            if let Some(image) = image {
                 let path = pending.path.clone();
                 let keep = !pending.invalidated && recent.contains(&path);
-                self.pending = None;
+                let loading = matches!(image, RecentThumbnail::Loading);
+                if !loading {
+                    self.pending = None;
+                }
                 if keep {
+                    let (missing, image) = match image {
+                        RecentThumbnail::Missing => (true, None),
+                        RecentThumbnail::Loading => (false, None),
+                        RecentThumbnail::Available(image) => (false, image),
+                    };
                     let preview = image.filter(valid_image).map(|image| {
                         let has_alpha = image.pixels.iter().any(|pixel| pixel.a() < 255);
                         if has_alpha && self.checker.is_none() {
@@ -74,22 +94,61 @@ impl HomeState {
                         }
                         Preview { texture: ctx.load_texture("home-recent-preview", image, egui::TextureOptions::LINEAR), has_alpha }
                     });
-                    self.cache.insert(path, preview);
-                }
-            }
-        }
-        if self.pending.is_none() {
-            if let Some(service) = service {
-                if let Some(path) = recent.iter().find(|path| !self.cache.contains_key(*path)) {
-                    self.pending = Some(Pending { path: path.clone(), receiver: service(path), invalidated: false });
+                    if loading {
+                        // A valid file is already clickable while its thumbnail is built.
+                        // A refresh retains its old image until the replacement arrives.
+                        let entry = self.cache.entry(path).or_insert(Cached { missing: false, preview: None, checked_at: now });
+                        entry.missing = false;
+                    } else {
+                        self.cache.insert(path, Cached { missing, preview, checked_at: now });
+                    }
                 }
             } else {
-                self.cache.extend(recent.iter().cloned().map(|path| (path, None)));
+                break;
+            }
+        }
+        if self.pending.is_none()
+            && let Some(service) = service
+        {
+            let mut slots = limit;
+            let mut deadline = f64::INFINITY;
+            let mut expired = None;
+            let mut unknown = None;
+            // Inspect the same prefix used for layout, walking past known
+            // missing slots to backfill with later files.
+            for path in recent {
+                if slots == 0 {
+                    break;
+                }
+                match self.cache.get(path) {
+                    Some(entry) => {
+                        let recheck_at = entry.checked_at + RECHECK_SECONDS;
+                        if now >= recheck_at {
+                            expired.get_or_insert(path);
+                        } else {
+                            deadline = deadline.min(recheck_at);
+                        }
+                        slots -= usize::from(!entry.missing);
+                    }
+                    None => {
+                        unknown = Some(path);
+                        break;
+                    }
+                }
+            }
+            if let Some(path) = unknown.or(expired) {
+                self.pending = Some(Pending { path: path.clone(), receiver: service(path), invalidated: false });
+            } else if deadline.is_finite() {
+                ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
             }
         }
         if self.pending.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(24));
+            ctx.request_repaint_after(Duration::from_millis(24));
         }
+    }
+
+    fn is_missing(&self, path: &str) -> bool {
+        self.cache.get(path).is_some_and(|entry| entry.missing)
     }
 }
 
@@ -99,7 +158,8 @@ fn valid_image(image: &egui::ColorImage) -> bool {
 }
 
 fn columns(width: f32) -> usize {
-    (((width + GAP) / (168.0 + GAP)).floor() as usize).clamp(1, 4)
+    // Add a fifth column on wide workspaces while retaining the compact breakpoints.
+    if width >= 5.0 * 216.0 + 4.0 * GAP { 5 } else { (((width + GAP) / (168.0 + GAP)).floor() as usize).clamp(1, 4) }
 }
 
 pub(crate) fn drop_hint(is_wayland: bool) -> &'static str {
@@ -138,33 +198,31 @@ fn actions(app: &mut PhotocraftApp, ui: &mut egui::Ui, compact: bool) {
     }
 }
 
-fn card(app: &PhotocraftApp, ui: &mut egui::Ui, path: &str, width: f32, preview_h: f32) -> bool {
+fn card(app: &PhotocraftApp, ui: &mut egui::Ui, path: &str, side: f32) -> bool {
     let t = Tokens::get(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(width, preview_h + CAPTION_HEIGHT), Sense::click());
-    let painter = ui.painter_at(rect);
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side + CAPTION_HEIGHT), Sense::click());
     let ppp = ui.pixels_per_point();
-    let preview = Rect::from_min_size(rect.min, vec2(width, preview_h)).round_to_pixels(ppp);
+    let preview = Rect::from_min_size(rect.min.round_to_pixels(ppp), egui::Vec2::splat(side.round_to_pixels(ppp))).round_to_pixels(ppp);
+    let painter = ui.painter_at(rect.union(preview));
     painter.rect_filled(preview, t.radius_sm, t.field);
-    if let Some(Some(Preview { texture, has_alpha })) = app.home.cache.get(path) {
+    if let Some(Preview { texture, has_alpha }) = app.home.cache.get(path).and_then(|entry| entry.preview.as_ref()) {
         let size = texture.size_vec2();
-        let scale = (preview.width() / size.x).min(preview.height() / size.y);
-        let image = Rect::from_center_size(preview.center(), size * scale).round_to_pixels(ppp).intersect(preview);
-        let inset = image.min - preview.min;
-        let radius = (t.radius_sm - inset.x.max(inset.y)).max(0.0);
-        let surface = egui::epaint::RectShape::filled(image, radius, Color32::WHITE);
+        let short_side = size.x.min(size.y);
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(short_side / size.x, short_side / size.y));
+        let surface = egui::epaint::RectShape::filled(preview, t.radius_sm, Color32::WHITE);
         // Use one pixel-aligned outline for the checker, image and scissor. The
-        // final partial checker tile must never rasterize beyond the photograph.
-        let image_painter = painter.with_clip_rect(image);
+        // texture coordinates crop the image without adding empty bands.
+        let image_painter = painter.with_clip_rect(preview);
         if *has_alpha && let Some(tile) = &app.home.checker {
-            let uv = Rect::from_min_size(egui::Pos2::ZERO, image.size() / 12.0);
-            image_painter.add(surface.clone().with_texture(tile.id(), uv));
+            let checker_uv = Rect::from_min_size(egui::Pos2::ZERO, preview.size() / 12.0);
+            image_painter.add(surface.clone().with_texture(tile.id(), checker_uv));
         }
-        image_painter.add(surface.with_texture(texture.id(), Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0))));
+        image_painter.add(surface.with_texture(texture.id(), uv));
     } else {
         crate::icons::paint(ui, preview, "image", 28.0, t.text_faint);
     }
     let name = crate::file_open::display_name(path);
-    let galley = crate::tab_strip::elided(ui, &name, egui::FontId::proportional(12.5), t.text, width);
+    let galley = crate::tab_strip::elided(ui, &name, egui::FontId::proportional(12.5), t.text, side);
     let caption = pos2(rect.center().x - galley.size().x / 2.0, preview.bottom() + 6.0);
     painter.galley(caption, galley, t.text);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
@@ -175,34 +233,40 @@ fn recent_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui, recent: &[String]) {
     let t = Tokens::get(ui.ctx());
     let bounds = ui.available_rect_before_wrap();
     let count = columns(bounds.width());
-    let width = ((bounds.width() - GAP * (count - 1) as f32) / count as f32).min(320.0);
-    let grid_width = width * count as f32 + GAP * (count - 1) as f32;
+    let title = ui.fonts_mut(|fonts| fonts.layout_no_wrap(tl!("Recent").into(), crate::theme::semibold(17.0), t.text));
+    let top = bounds.top() + title.size().y + ui.spacing().item_spacing.y + 12.0;
+    let height = (bounds.bottom() - top).max(0.0);
+    // Keep Home on one screen. Size squares to fit the complete rows and let
+    // File › Open Recent reach older entries or entries that don't fit.
+    let max_rows = (((height + GAP) / (MIN_PREVIEW_SIDE + CAPTION_HEIGHT + GAP)).floor() as usize).min(5);
+    let limit = (max_rows * count).min(VISIBLE_LIMIT);
+    app.home.update(ui.ctx(), app.frame, recent, limit, app.services.request_recent_thumbnail.as_ref());
+    let visible: Vec<_> = recent
+        .iter()
+        .filter(|path| app.services.request_recent_thumbnail.is_none() || app.home.cache.get(*path).is_some_and(|entry| !entry.missing))
+        .take(limit)
+        .collect();
+    let rows = visible.len().div_ceil(count);
+    let column_gaps = GAP * (count - 1) as f32;
+    let mut side = ((bounds.width() - column_gaps) / count as f32).clamp(0.0, MAX_PREVIEW_SIDE);
+    if rows > 0 {
+        side = side.min((height + GAP) / rows as f32 - GAP - CAPTION_HEIGHT);
+    }
+    let grid_width = side * count as f32 + column_gaps;
     let left = bounds.left() + ((bounds.width() - grid_width) / 2.0).max(0.0);
     let mut heading = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(left, bounds.top()), bounds.max)));
-    heading.label(egui::RichText::new(tl!("Recent")).font(crate::theme::semibold(17.0)).color(t.text));
-    heading.add_space(12.0);
-    let top = heading.cursor().top();
-    let height = (bounds.bottom() - top).max(0.0);
-    // Home is deliberately a single screen. Reserve a readable minimum card
-    // size, show at most five complete rows, and leave older entries in File.
-    let rows = (((height + GAP) / (96.0 + CAPTION_HEIGHT + GAP)).floor() as usize).min(5);
-    let visible = recent.get(..recent.len().min(rows * count)).unwrap_or_default();
-    app.home.update(ui.ctx(), app.frame, visible, app.services.request_recent_thumbnail.as_ref());
-    if recent.is_empty() {
+    heading.label(title);
+    if recent.iter().all(|path| app.home.is_missing(path)) {
         heading.label(egui::RichText::new(tl!("Create a new document or open an existing file.")).color(t.text_dim));
         return;
     }
-    if rows == 0 {
-        return;
-    }
-    let preview_h = ((height - GAP * rows.saturating_sub(1) as f32) / rows as f32 - CAPTION_HEIGHT).clamp(96.0, (width * 0.68).clamp(96.0, 174.0));
-    let card_h = preview_h + CAPTION_HEIGHT;
+    let card_h = side + CAPTION_HEIGHT;
     let mut open = None;
     for (index, path) in visible.iter().enumerate() {
-        let rect = Rect::from_min_size(pos2(left + (index % count) as f32 * (width + GAP), top + (index / count) as f32 * (card_h + GAP)), vec2(width, card_h));
+        let rect = Rect::from_min_size(pos2(left + (index % count) as f32 * (side + GAP), top + (index / count) as f32 * (card_h + GAP)), vec2(side, card_h));
         let mut cell = ui.new_child(egui::UiBuilder::new().id_salt(index).max_rect(rect));
-        if card(app, &mut cell, path, width, preview_h) {
-            open = Some(path.clone());
+        if card(app, &mut cell, path, side) {
+            open = Some((*path).clone());
         }
     }
     if let Some(path) = open

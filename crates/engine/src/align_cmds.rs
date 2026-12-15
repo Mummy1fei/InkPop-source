@@ -121,12 +121,6 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"reference": reference.0, "layout": al.layout.name(), "focal": al.focal, "rms": al.rms, "aligned": aligned, "failed": failed}))
 }
 
-/// Native-channel pixels of a layer over `area` (transparent outside its content).
-fn pixels(l: &Layer, area: Rect) -> Option<(Vec<f32>, photocraft_color::PixelFormat)> {
-    let s = l.surface()?;
-    Some((s.read_region(area), s.format()))
-}
-
 fn auto_blend(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "edit.autoBlendLayers";
     let ids = selected_pixel_layers(s);
@@ -140,42 +134,38 @@ fn auto_blend(s: &mut Session, p: &Value) -> Result<Value> {
     let seamless = p.get("seamlessTones").and_then(Value::as_bool).unwrap_or(true);
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let doc: std::sync::Arc<Document> = st.doc.clone();
-    let mut area = Rect::EMPTY;
-    for id in &ids {
-        if let Some(b) = doc.layer(*id).and_then(|l| l.surface()).map(|s| s.content_bounds()) {
-            area = area.union(&b);
-        }
-    }
-    let area = area.intersect(&doc.bounds());
+    let surfs: Vec<&Surface> = ids.iter().map(|id| doc.layer(*id).and_then(|l| l.surface()).ok_or(EngineError::NoLayer(*id))).collect::<Result<_>>()?;
+    let area = surfs.iter().fold(Rect::EMPTY, |area, surf| area.union(&surf.content_bounds())).intersect(&doc.bounds());
     if area.is_empty() {
         return Err(EngineError::Other("the selected layers are empty".into()));
     }
-    let (w, h) = (area.width() as usize, area.height() as usize);
-    let mut imgs: Vec<Vec<f32>> = Vec::new();
-    let mut luma: Vec<Vec<f32>> = Vec::new();
-    let mut alpha: Vec<Vec<f32>> = Vec::new();
-    let mut fmt = None;
-    for id in &ids {
-        let l = doc.layer(*id).ok_or(EngineError::NoLayer(*id))?;
-        let (px, f) = pixels(l, area).ok_or(EngineError::NoLayer(*id))?;
-        let n = f.channels();
-        let (mut lv, mut av) = (vec![0.0f32; w * h], vec![0.0f32; w * h]);
-        for i in 0..w * h {
-            let c = to_rgba(&f, &px[i * n..(i + 1) * n]);
-            lv[i] = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-            av[i] = c[3];
-        }
-        if fmt.is_some_and(|g: photocraft_color::PixelFormat| g != f) {
-            return Err(EngineError::Other("the layers have different pixel formats".into()));
-        }
-        fmt = Some(f);
-        imgs.push(px);
-        luma.push(lv);
-        alpha.push(av);
+    let fmt = surfs.first().ok_or(EngineError::NoDocument)?.format();
+    if surfs.iter().any(|surf| surf.format() != fmt) {
+        return Err(EngineError::Other("the layers have different pixel formats".into()));
     }
-    let fmt = fmt.ok_or(EngineError::NoDocument)?;
     let (weights, blended) = if method == "stack" {
+        // Panorama operates directly on tiled surfaces. Only focus stacking needs
+        // these planes, and only the seamless pyramid needs all native inputs.
+        let (w, h) = (area.width() as usize, area.height() as usize);
+        let mut imgs = Vec::new();
+        let mut luma = Vec::new();
+        let mut alpha = Vec::new();
+        for surf in surfs {
+            let px = surf.read_region(area);
+            let (mut lv, mut av) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h));
+            for pixel in px.chunks_exact(fmt.channels()) {
+                let c = to_rgba(&fmt, pixel);
+                lv.push(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+                av.push(c[3]);
+            }
+            if seamless {
+                imgs.push(px);
+            }
+            luma.push(lv);
+            alpha.push(av);
+        }
         let weights = pyramid::stack_weights(w, h, &luma, &alpha);
+        drop((luma, alpha));
         let blended = seamless.then(|| {
             let refs: Vec<&[f32]> = imgs.iter().map(Vec::as_slice).collect();
             pyramid::blend(w, h, fmt.channels(), &refs, &weights, pyramid::auto_levels(w, h))
@@ -183,8 +173,7 @@ fn auto_blend(s: &mut Session, p: &Value) -> Result<Value> {
         (weights, blended)
     } else {
         // Panorama: seams routed through agreement, multi-band blended (photo_cmds).
-        let surfs: Vec<Surface> =
-            ids.iter().map(|id| doc.layer(*id).and_then(|l| l.surface()).cloned().ok_or(EngineError::NoLayer(*id))).collect::<Result<_>>()?;
+        let surfs: Vec<Surface> = surfs.into_iter().cloned().collect();
         let order = seam_order(&surfs, 0);
         let b = seam_blend(&surfs, area, &order, seamless, false, None);
         let weights: Vec<Vec<f32>> = b.layers.iter().map(|(_, m)| m.read_region(area)).collect();
@@ -331,6 +320,36 @@ mod tests {
             assert!((px[2] - 0.8).abs() < 0.02, "{px:?}");
             s.undo();
             assert!(s.active().unwrap().doc.layer(left).unwrap().mask.is_none());
+        }
+    }
+
+    #[test]
+    fn auto_blend_preserves_format_checks_and_stack_masks() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 64, "height": 64, "depth": 8, "background": "transparent"})).unwrap();
+        let a = texture_layer(&mut s, "A", 0, 0);
+        let b = texture_layer(&mut s, "B", 5, 3);
+        select(&mut s, &[a, b]);
+        let mut masks = Vec::new();
+        for seamless in [false, true] {
+            let r = s.execute("edit.autoBlendLayers", json!({"method":"stack", "seamlessTones":seamless})).unwrap();
+            assert_eq!(r["blended"].is_number(), seamless);
+            masks.push(s.active().unwrap().doc.layer(a).unwrap().mask.as_ref().unwrap().surface.read_region(Rect::new(0, 0, 64, 64)));
+            s.undo();
+            select(&mut s, &[a, b]);
+        }
+        assert_eq!(masks[0], masks[1]);
+        s.edit("change depth", |doc, _| {
+            let fmt = photocraft_color::PixelFormat::new(photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U16, true);
+            *doc.layer_mut(b).unwrap().surface_mut().unwrap() = Surface::new(fmt);
+            Ok(())
+        })
+        .unwrap();
+        select(&mut s, &[a, b]);
+        for method in ["stack", "panorama"] {
+            let err = auto_blend(&mut s, &json!({"method":method})).unwrap_err();
+            assert!(err.to_string().contains("different pixel formats"));
+            assert!(s.active().unwrap().doc.layer(a).unwrap().mask.is_none());
         }
     }
 

@@ -1,7 +1,10 @@
 //! Desktop menu levels are owned windows, so document HWNDs cannot cover them.
+mod highlight;
+
 use crate::theme::palette::ScrollAreaPaletteExt;
 use egui::{Id, Pos2, Rect, Vec2, ViewportCommand, ViewportId, pos2, vec2};
 
+use crate::native_popup_ui::motion;
 use crate::{PhotocraftApp, menus::MenuItem};
 
 #[derive(Clone, Default)]
@@ -20,6 +23,7 @@ struct Level {
     path: Vec<String>,
     position: Pos2,
     selected: Option<usize>,
+    highlight: Option<highlight::Highlight>,
     opened: bool,
 }
 
@@ -52,7 +56,7 @@ fn sync_hosts(ctx: &egui::Context, state: &State) {
     let current: Vec<_> = state.levels.iter().map(|l| viewport(&l.path)).collect();
     let previous = ctx.data(|d| d.get_temp::<Vec<ViewportId>>(key)).unwrap_or_default();
     for id in previous.into_iter().filter(|id| !current.contains(id)) {
-        ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
+        motion::retire(ctx, id);
         ctx.data_mut(|d| {
             d.get_temp_mut_or_default::<std::collections::HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).remove(&id);
         });
@@ -258,8 +262,13 @@ pub(crate) fn bar(_app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
                     state.drag_open = press;
                     state.keyboard = false;
                     state.search.clear();
-                    state.levels =
-                        vec![Level { path: vec![top.to_string()], position: origin + response.rect.left_bottom().to_vec2(), selected: None, opened: false }];
+                    state.levels = vec![Level {
+                        path: vec![top.to_string()],
+                        position: origin + response.rect.left_bottom().to_vec2(),
+                        selected: None,
+                        highlight: None,
+                        opened: false,
+                    }];
                 }
             }
         }
@@ -375,10 +384,13 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         ctx.data_mut(|d| d.insert_temp(state_id(), state));
         return;
     }
-    let items = crate::menus::menu_items(app);
+    let top = state.levels.first().and_then(|level| level.path.first()).map(String::as_str);
+    let searching = top == Some("Help") && !state.search.trim().is_empty();
+    let items = crate::menus::menu_branch(app, if searching { None } else { top });
     let room = desktop_room(ctx);
     let lang = crate::i18n::current();
     let mut clicked = None;
+    let mut menu_was_focused = false;
     let mut close = false;
     let mut switch_top = None;
     let mut depth = 0;
@@ -399,14 +411,18 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             d.get_temp_mut_or_default::<std::collections::HashMap<ViewportId, u8>>(Id::new("photocraft-native-window-roles")).insert(id, 2);
         });
         let mut selected = level.selected;
+        let mut highlight = level.highlight;
         let mut child = None;
         let mut leaf_hovered = false;
         let release_screen = state.release_screen;
         let hosted = ctx.data(|d| d.get_temp::<Vec<ViewportId>>(Id::new("photocraft-native-menu-hosts"))).is_some_and(|hosts| hosts.contains(&id));
         ctx.show_viewport_immediate(id, builder(position, size, !hosted), |ui, _| {
             app.collect_screenshots(ui.ctx());
+            menu_was_focused |= ui.input(|input| input.viewport().focused.unwrap_or(input.focused));
             if !level.opened {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
+                if !hosted {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
+                }
                 // Pointer switching reuses the already focused HWND. Keyboard
                 // navigation back from a child still needs focus on its parent.
                 if !hosted || state.keyboard {
@@ -425,6 +441,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             let moved = pointer_moved(&mut state, ui.ctx());
             if let Some(command) = take_shortcut(app, ui.ctx()) {
                 clicked = Some((command, false));
+                motion::paint_last(ui);
                 return;
             }
             let text_editing = help && (!level.opened || ui.ctx().text_edit_focused());
@@ -455,70 +472,118 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 state.levels.truncate(depth + 1);
             }
             crate::theme::palette::menu_scope(ui);
-            egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if help {
-                    let response = ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(tl!("Search…")).desired_width(ui.available_width()));
-                    if !level.opened {
-                        response.request_focus();
-                    }
-                    ui.separator();
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt(&level.path)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                    .auto_shrink([false, false])
-                    .show_palette(ui, |ui| {
-                        for (n, row) in list.iter().enumerate() {
-                            if matches!(row, Row::Separator) {
-                                ui.add(egui::Separator::default().spacing(9.0));
-                                continue;
-                            }
-                            let (text, shortcut, enabled, checked) = match row {
-                                Row::Item(i) => (
-                                    crate::i18n::tr_id(lang, &i.id, &i.label).to_string(),
-                                    i.shortcut.as_deref().map(crate::shortcuts::pretty).unwrap_or_default(),
-                                    i.enabled,
-                                    i.checked == Some(true),
-                                ),
-                                Row::Submenu(name) => (crate::i18n::tr(lang, name).to_string(), "▶".into(), true, false),
-                                Row::Separator => continue,
-                            };
-                            let mut b = row_button(ui, text, shortcut, selected == Some(n), checked);
-                            if let Row::Item(item) = row
-                                && let Some(tint) = item.color.as_deref().and_then(crate::menus::menu_tint)
-                            {
-                                b = b.fill(tint.gamma_multiply(0.55));
-                            }
-                            let r = ui.add_enabled_ui(enabled, |ui| ui.add_sized(vec2(ui.available_width(), 27.0), b)).inner;
-                            if r.hovered() && moved && !state.keyboard {
-                                selected = Some(n);
-                            }
-                            if selected == Some(n) && (keys.0 || keys.1) {
-                                r.scroll_to_me(None);
-                            }
-                            let released_here = release_screen.is_some_and(|p| r.rect.translate(position.to_vec2()).contains(p));
-                            let hit = r.clicked() || released_here;
-                            let activate = hit || (selected == Some(n) && (keys.2 || keys.3));
-                            match row {
-                                Row::Item(i) if enabled && (hit || (selected == Some(n) && keys.2)) => {
-                                    clicked = Some((i.id.clone(), ui.input(|input| input.modifiers.alt)));
-                                }
-                                Row::Item(_) if r.hovered() && moved && !state.keyboard => leaf_hovered = true,
-                                Row::Submenu(name) if activate || (r.hovered() && moved && !state.keyboard) => {
-                                    let mut path = level.path.clone();
-                                    path.push(name.clone());
-                                    let x = if position.x + size.x + width > room.right() { position.x - width } else { position.x + size.x };
-                                    child = Some(Level { path, position: pos2(x, position.y + r.rect.top()), selected: None, opened: false });
-                                }
-                                _ => {}
-                            }
+            motion::draw(ui, !level.opened, |ui| {
+                egui::CentralPanel::default().frame(menu_frame(ui.style())).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if help {
+                        let response = ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(tl!("Search…")).desired_width(ui.available_width()));
+                        if !level.opened {
+                            response.request_focus();
                         }
-                    });
+                        ui.separator();
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt(&level.path)
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                        .auto_shrink([false, false])
+                        .show_palette(ui, |ui| {
+                            let slot = ui.painter().add(egui::Shape::Noop);
+                            let mut target = None;
+                            let mut hovered = false;
+                            let (pointer, click, held, scrolled) = ui.input(|i| {
+                                (
+                                    i.pointer.hover_pos(),
+                                    i.pointer.any_pressed() || i.pointer.any_released(),
+                                    i.pointer.any_down(),
+                                    i.smooth_scroll_delta.y != 0.0,
+                                )
+                            });
+                            let tracking = !state.keyboard && (moved || click || scrolled);
+                            for (n, row) in list.iter().enumerate() {
+                                if matches!(row, Row::Separator) {
+                                    ui.add(egui::Separator::default().spacing(9.0));
+                                    continue;
+                                }
+                                let (text, shortcut, enabled, checked) = match row {
+                                    Row::Item(i) => (
+                                        crate::i18n::tr_id(lang, &i.id, &i.label).to_string(),
+                                        i.shortcut.as_deref().map(crate::shortcuts::pretty).unwrap_or_default(),
+                                        i.enabled,
+                                        i.checked == Some(true),
+                                    ),
+                                    Row::Submenu(name) => (crate::i18n::tr(lang, name).to_string(), "▶".into(), true, false),
+                                    Row::Separator => continue,
+                                };
+                                // Keep the original padding, text, checkmark and accessibility
+                                // semantics. One shared background prevents two hot rows on a move.
+                                // User-assigned colors belong to their commands, not to the moving strip.
+                                let tint = match row {
+                                    Row::Item(item) => item.color.as_deref().and_then(crate::menus::menu_tint).map(|c| c.gamma_multiply(0.55)),
+                                    _ => None,
+                                };
+                                let b = row_button(ui, text, shortcut, selected == Some(n), checked)
+                                    .fill(tint.unwrap_or(egui::Color32::TRANSPARENT))
+                                    .frame_when_inactive(tint.is_some())
+                                    .stroke(egui::Stroke::NONE);
+                                let r = ui.add_enabled_ui(enabled, |ui| ui.add_sized(vec2(ui.available_width(), 27.0), b)).inner;
+                                let hot = enabled && tracking && (r.hovered() || (held && r.contains_pointer()));
+                                if hot {
+                                    hovered = true;
+                                    selected = Some(n);
+                                }
+                                if enabled && selected == Some(n) {
+                                    target = Some((n, r.rect));
+                                }
+                                if selected == Some(n) && (keys.0 || keys.1) {
+                                    r.scroll_to_me(None);
+                                }
+                                let released_here = release_screen.is_some_and(|p| r.rect.intersect(ui.clip_rect()).translate(position.to_vec2()).contains(p));
+                                let hit = r.clicked() || released_here;
+                                let activate = hit || (selected == Some(n) && (keys.2 || keys.3));
+                                match row {
+                                    Row::Item(i) if enabled && (hit || (selected == Some(n) && keys.2)) => {
+                                        clicked = Some((i.id.clone(), ui.input(|input| input.modifiers.alt)));
+                                    }
+                                    Row::Item(_) if hot => leaf_hovered = true,
+                                    Row::Submenu(name) if activate || hot => {
+                                        let mut path = level.path.clone();
+                                        path.push(name.clone());
+                                        let x = if position.x + size.x + width > room.right() { position.x - width } else { position.x + size.x };
+                                        child =
+                                            Some(Level { path, position: pos2(x, position.y + r.rect.top()), selected: None, highlight: None, opened: false });
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            // Crossing into the child keeps its parent lit. A disabled row
+                            // or a separator inside the menu is never an active command.
+                            if tracking && !hovered && pointer.is_some_and(|p| ui.clip_rect().contains(p)) {
+                                selected = None;
+                                leaf_hovered = true;
+                            } else if !state.keyboard && pointer.is_none() && state.levels.get(depth + 1).is_none() {
+                                selected = None;
+                            }
+                            highlight = target.filter(|(n, _)| selected == Some(*n)).map(|(n, rect)| {
+                                let blocked = level.selected.is_some_and(|old| {
+                                    let span = old.min(n)..=old.max(n);
+                                    old.abs_diff(n) > 3
+                                        || list.get(span).is_none_or(|rows| {
+                                            rows.iter().any(|r| match r {
+                                                Row::Separator => true,
+                                                Row::Item(i) => !i.enabled,
+                                                Row::Submenu(_) => false,
+                                            })
+                                        })
+                                });
+                                highlight::paint(ui, slot, highlight, n, rect, state.keyboard || click || scrolled || blocked)
+                            });
+                        });
+                })
             });
         });
         if let Some(current) = state.levels.get_mut(depth) {
             current.selected = selected;
+            current.highlight = highlight;
             current.opened = true;
         }
         if let Some(child) = child {
@@ -533,6 +598,9 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
     if close || clicked.is_some() {
         state.levels.clear();
+        if menu_was_focused {
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
     } else if let Some(direction) = switch_top {
         let index = state.levels.first().and_then(|l| l.path.first()).and_then(|top| crate::menus::TOP_MENUS.iter().position(|name| *name == top));
         if let Some(index) = index {
@@ -540,7 +608,14 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             let next = if direction < 0 { (index + count - 1) % count } else { (index + 1) % count };
             if let (Some(top), Some(rect)) = (crate::menus::TOP_MENUS.get(next), state.titles.get(next)) {
                 let origin = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)).unwrap_or(Pos2::ZERO);
-                state.levels = vec![Level { path: vec![top.to_string()], position: origin + rect.left_bottom().to_vec2(), selected: None, opened: false }];
+                state.levels = vec![Level {
+                    path: vec![top.to_string()],
+                    position: origin + rect.left_bottom().to_vec2(),
+                    selected: None,
+                    highlight: None,
+                    opened: false,
+                }];
+                ctx.request_repaint();
             }
         }
     }
@@ -676,7 +751,7 @@ mod tests {
             d.insert_temp(
                 state_id(),
                 State {
-                    levels: vec![Level { path: vec!["File".into()], position: pos2(5.0, 24.0), selected: None, opened: true }],
+                    levels: vec![Level { path: vec!["File".into()], position: pos2(5.0, 24.0), selected: None, highlight: None, opened: true }],
                     titles: vec![Rect::from_min_size(Pos2::ZERO, vec2(50.0, 24.0))],
                     ..Default::default()
                 },
@@ -725,7 +800,7 @@ mod tests {
             for (n, top) in crate::menus::TOP_MENUS.iter().cycle().take(100).enumerate() {
                 let path = vec![top.to_string()];
                 hosts.insert(viewport(&path));
-                let state = State { levels: vec![Level { path, position: Pos2::ZERO, selected: None, opened: false }], ..Default::default() };
+                let state = State { levels: vec![Level { path, position: Pos2::ZERO, selected: None, highlight: None, opened: false }], ..Default::default() };
                 sync_hosts(ui.ctx(), &state);
                 let (_, recreate) = native_builder.patch(builder(pos2(20.0 + n as f32, 30.0), vec2(250.0, 100.0 + n as f32), false));
                 assert!(!recreate, "switching only patches position and size");
@@ -810,7 +885,10 @@ mod tests {
         ctx.data_mut(|d| {
             d.insert_temp(
                 state_id(),
-                State { levels: vec![Level { path: vec!["File".into()], position: Pos2::ZERO, selected: None, opened: true }], ..Default::default() },
+                State {
+                    levels: vec![Level { path: vec!["File".into()], position: Pos2::ZERO, selected: None, highlight: None, opened: true }],
+                    ..Default::default()
+                },
             )
         });
         let mut raw = egui::RawInput { viewport_id: ViewportId::from_hash_of("document"), ..Default::default() };
@@ -930,7 +1008,7 @@ mod tests {
                 for top in crate::menus::TOP_MENUS {
                     ctx.data_mut(|d| {
                         let mut state = d.get_temp::<State>(state_id()).unwrap();
-                        state.levels = vec![Level { path: vec![top.into()], position: Pos2::ZERO, selected: None, opened: false }];
+                        state.levels = vec![Level { path: vec![top.into()], position: Pos2::ZERO, selected: None, highlight: None, opened: false }];
                         d.insert_temp(state_id(), state);
                     });
                     assert_eq!(render(), idle, "{theme:?}/{language}/{top}: opening must not shift neighbouring titles");

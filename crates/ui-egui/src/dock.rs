@@ -417,7 +417,12 @@ pub fn rail_active(app: &PhotocraftApp, g: Group, docked: bool) -> bool {
 pub fn rail_click(app: &mut PhotocraftApp, g: Group, docked: bool) {
     if !app.ui.dock.containers.is_empty() {
         if !rail_active(app, g, docked) {
-            reveal(app, g);
+            let minimized = crate::panel_workspace::minimized_hosts(app).find_map(|(id, tab)| (tab.group == g).then_some(id));
+            if let Some(id) = minimized {
+                crate::panel_workspace::restore_host(app, id);
+            } else {
+                reveal(app, g);
+            }
         } else {
             for c in &mut app.ui.dock.containers {
                 if c.tabs.iter().any(|t| t.group == g) {
@@ -510,6 +515,7 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, shown: &[Group], mut bod
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(("dock-scroll", g.key(), tab))
+                    .animate_scroll_bar_visibility(g != Group::Properties || tab != 0)
                     .max_height(inner)
                     .auto_shrink([false, false])
                     .show_palette(ui, |ui| body(app, ui, g, tab));
@@ -690,6 +696,7 @@ pub fn floating(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt(("float-scroll", g))
+                        .animate_scroll_bar_visibility(g != Group::Properties || tab != 0)
                         .max_height(h)
                         .auto_shrink([false, false])
                         .show_palette(ui, |ui| crate::panels::dock_body(app, ui, g, tab));

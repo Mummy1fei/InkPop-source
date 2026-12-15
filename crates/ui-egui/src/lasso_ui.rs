@@ -142,6 +142,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: Modifiers) -> bool 
 /// update only the rubber band; they must never become freehand vertices between Ctrl clicks.
 pub fn canvas_input(app: &mut PhotocraftApp, ctx: &egui::Context, xf: &ViewXform, response: &egui::Response) {
     let events = ctx.input(|i| i.events.clone());
+    let pixels_per_point = ctx.pixels_per_point();
     let mut mods = app.drag.as_ref().map_or(ctx.input(|i| i.modifiers), |d| d.live);
     for ev in events {
         let tool_ev = match ev {
@@ -152,7 +153,7 @@ pub fn canvas_input(app: &mut PhotocraftApp, ctx: &egui::Context, xf: &ViewXform
             }
             Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: m } => {
                 mods = m;
-                let p = xf.to_doc(pos);
+                let p = xf.selection_input_point(app, pos, Tool::Lasso, pixels_per_point, pressed.then_some(mods));
                 if pressed && response.contains_pointer() && response.rect.contains(pos) {
                     Some(ToolEvent::Down { x: p[0], y: p[1], pressure: 1.0 })
                 } else if !pressed && (active(app) || moving_selection(app)) {
@@ -162,7 +163,7 @@ pub fn canvas_input(app: &mut PhotocraftApp, ctx: &egui::Context, xf: &ViewXform
                 }
             }
             Event::PointerMoved(pos) if active(app) || moving_selection(app) => {
-                let p = xf.to_doc(pos);
+                let p = xf.selection_input_point(app, pos, Tool::Lasso, pixels_per_point, None);
                 Some(ToolEvent::Move { x: p[0], y: p[1], pressure: 1.0 })
             }
             Event::WindowFocused(false) => {

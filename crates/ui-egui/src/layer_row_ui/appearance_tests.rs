@@ -56,6 +56,20 @@ fn hidden_icons_and_wide_labels_are_painted_and_toggle_in_all_themes() {
             h.run_steps(8);
             let t = Tokens::for_kind(kind);
             let rows = super::recorded(&h.ctx);
+            for pair in rows.windows(2) {
+                assert!((pair[1].row.top() - pair[0].row.bottom()).abs() < 0.01, "{kind:?}: adjacent rows share a boundary");
+            }
+            let step = 1.0 / ppp;
+            for item in &rows {
+                let r = item.row;
+                let y = r.top() + step * 0.5;
+                assert_eq!(r.height(), if item.layer == group && !t.pro { 32.0 } else { 26.0 });
+                assert!(h.output().shapes.iter().any(|s| any_shape(
+                    &s.shape,
+                    &|shape| matches!(shape, Shape::LineSegment { points, stroke } if points[0] == egui::pos2(r.left(), y)
+                        && points[1] == egui::pos2(r.right(), y) && stroke.color == t.separator && stroke.width == step)
+                )));
+            }
             for (id, icon) in [(hidden, "eye-off"), (shown, "eye"), (group, "eye")] {
                 let row = rows.iter().find(|r| r.layer == id).unwrap();
                 assert_eq!(row.visibility_icon, icon, "{kind:?}@{ppp}: visible and hidden states differ");
@@ -63,7 +77,7 @@ fn hidden_icons_and_wide_labels_are_painted_and_toggle_in_all_themes() {
                 assert!(label.width() >= 29.0, "{kind:?}: broad color block, not a four-point stripe");
                 assert!(label.contains_rect(row.eye), "{kind:?}: the whole eye lives on the color block");
                 assert!(label.right() < row.name.unwrap().left(), "{kind:?}: label leaves thumbnail/name space");
-                assert!(label.top() > row.row.top() && label.left() > row.row.left(), "selection outline remains clear");
+                assert_eq!(label.y_range(), row.row.y_range(), "adjacent colored gutters meet at the separator");
                 assert!(h.output().shapes.iter().any(|s| paints_label(&s.shape, label, super::label_color(LabelColor::Red).unwrap())));
                 assert!(
                     h.output().shapes.iter().any(|s| paints_icon(&s.shape, row.eye, super::visibility_tint(LabelColor::Red, &t))),
@@ -142,14 +156,6 @@ fn any_shape(shape: &Shape, predicate: &impl Fn(&Shape) -> bool) -> bool {
     predicate(shape) || matches!(shape, Shape::Vec(children) if children.iter().any(|child| any_shape(child, predicate)))
 }
 
-fn thumbnail_rect(row: &super::RowRects, group: bool, depth: usize, pro: bool) -> Rect {
-    let size = if pro { 24.0 } else { 34.0 };
-    // This fixture uses a wide panel: the 14-point nesting and full thumbnail
-    // sizes fit without compression. The folder owns the disclosure slot too.
-    let x = row.row.left() + 6.0 + 28.0 + depth as f32 * 14.0 + if group { crate::layer_tree_ui::TRIANGLE_W } else { 0.0 };
-    Rect::from_min_size(egui::pos2(x, row.row.center().y - size / 2.0), vec2(size, size))
-}
-
 fn has_thumbnail_border(h: &Harness<'_, PhotocraftApp>, rect: Rect) -> bool {
     h.output().shapes.iter().any(|s| any_shape(&s.shape, &|s| matches!(s, Shape::Rect(r) if r.rect == rect && r.stroke.width > 0.0)))
 }
@@ -170,8 +176,8 @@ fn assert_folder_only_glyph(h: &Harness<'_, PhotocraftApp>, group: u64, raster: 
     let group_row = rows.iter().find(|r| r.layer == group).unwrap();
     let raster_row = rows.iter().find(|r| r.layer == raster).unwrap();
     let t = Tokens::get(&h.ctx);
-    let folder = thumbnail_rect(group_row, true, 0, t.pro);
-    let raster = thumbnail_rect(raster_row, false, 1, t.pro);
+    let folder = group_row.thumbnail;
+    let raster = raster_row.thumbnail;
     assert!(!has_thumbnail_border(h, folder), "folder glyph must not have a thumbnail frame");
     assert!(!has_target_brackets(h, folder), "selected folder must not have pixel target brackets");
     assert!(
@@ -181,7 +187,8 @@ fn assert_folder_only_glyph(h: &Harness<'_, PhotocraftApp>, group: u64, raster: 
     assert!(paints_icon_in_output(h, Rect::from_center_size(folder.center(), vec2(18.0, 18.0)), t.icon), "the folder glyph remains painted");
     assert!(has_thumbnail_border(h, raster), "ordinary raster thumbnail keeps its frame");
     if !t.pro && h.state().session.active().unwrap().active_layer == Some(LayerId(group)) {
-        assert!(has_thumbnail_border(h, group_row.row), "the selected group's whole-row outline remains");
+        let selection = if t.kind.is_studio() { t.row_selected } else { t.hover };
+        assert!(h.output().shapes.iter().any(|shape| paints_label(&shape.shape, group_row.row, selection)), "selection fills the row");
     }
     let label = group_row.label.unwrap();
     assert!(h.output().shapes.iter().any(|s| paints_label(&s.shape, label, super::label_color(LabelColor::Red).unwrap())));

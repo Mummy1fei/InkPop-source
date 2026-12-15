@@ -827,6 +827,7 @@
 	Clear Samples	Hapus Sampel
 	Click sets foreground · right-click sets background	Klik untuk atur foreground · klik kanan untuk atur background
 	Click the first point or press {key} to close · Esc cancels	Klik titik pertama atau tekan {key} untuk menutup · Esc untuk batal
+	Tap {key} to close · Esc cancels	Tekan sebentar {key} untuk menutup · Esc untuk batal
 	Click to add a point · drag off or {key}-click or Delete to remove	Klik untuk menambah titik · seret keluar atau {key}-klik atau Delete untuk menghapus
 	Click to apply, {key}-click to clear overrides, double-click for Style Options	Klik untuk menerapkan, {key}-klik untuk menghapus override, klik dua kali untuk Opsi Gaya
 	Click to edit the gradient	Klik untuk mengedit gradien
@@ -1689,6 +1690,7 @@
 	Allow scripts to connect	Izinkan skrip terhubung
 	Always	Selalu
 	Always create smart objects when placing	Selalu buat smart object saat menempatkan
+	Enter Free Transform after placing	Aktifkan Transformasi Bebas setelah penempatan
 	Animated zoom	Zoom beranimasi
 	Apply auto tone	Terapkan auto tone
 	Ask	Tanya
@@ -2928,3 +2930,66 @@ cameraRaw	Blending	Pembauran
 	Drag the center to move, the edge to resize, or just outside to rotate.	Seret bagian tengah untuk memindahkan, tepi untuk mengubah ukuran, atau tepat di luar tepi untuk memutar.
 	Drag in the direction of the gradient.	Seret searah gradien.
 	Drag an endpoint to adjust the gradient or the midpoint to move it.	Seret titik ujung untuk menyesuaikan gradien atau titik tengah untuk memindahkannya.
+
+# Selected Layers PNG export
+	Choose a Folder for Layer PNGs	Pilih folder untuk PNG lapisan
+	Layer PNG folder export is unavailable on this platform	Ekspor beberapa lapisan PNG ke folder tidak tersedia pada platform ini
+	The document selected for PNG export is no longer active	Dokumen yang dipilih untuk ekspor PNG tidak lagi aktif
+	Exported {exported} layers as PNG	{exported} lapisan diekspor sebagai PNG
+	Exported {exported} of {requested} layers as PNG	{exported} dari {requested} lapisan diekspor sebagai PNG
+
+# Camera Raw optics and lens blur
+cameraRaw	Optics	Optik
+cameraRaw	Distortion	Distorsi
+cameraRaw	Chromatic Aberration	Aberasi Kromatik
+cameraRaw	Lens Blur	Buram Lensa
+cameraRaw	Blur Amount	Tingkat Keburaman
+cameraRaw	Bokeh Shape	Bentuk Bokeh
+cameraRaw	Circle	Lingkaran
+cameraRaw	Hexagon	Segi Enam
+cameraRaw	Octagon	Segi Delapan
+cameraRaw	Bokeh Boost	Penguatan Bokeh
+cameraRaw	Focus Range	Rentang Fokus
+cameraRaw	Pick Focus Point	Pilih Titik Fokus
+cameraRaw	Click the image to set focus.	Klik gambar untuk mengatur fokus.
+cameraRaw	Focus X	Fokus X
+cameraRaw	Focus Y	Fokus Y
+cameraRaw	Radial channel scaling creates colored fringes. Positive values expand red and contract blue. Negative values reverse the effect.	Penskalaan kanal secara radial membuat pinggiran berwarna. Nilai positif memperbesar merah dan memperkecil biru. Nilai negatif membalik efeknya.
+cameraRaw	Positive values expand the center. Negative values contract it. The image edges stay fixed.	Nilai positif memperbesar bagian tengah dan nilai negatif memperkecilnya. Tepi gambar tetap di tempat.
+cameraRaw	Film Simulation	Simulasi Film
+cameraRaw	Fotufilm color and tone profiles	Profil warna dan tonal Fotufilm
+cameraRaw	Color Negative	Negatif warna
+cameraRaw	Color Reversal	Film positif warna
+cameraRaw	Black and White	Hitam putih
+cameraRaw	Motion Picture	Film sinema
+cameraRaw	Instant Film	Film instan
+cameraRaw	Infrared Film	Film inframerah
+cameraRaw	No matching film stocks	Tidak ada film yang cocok
+cameraRaw	Film adjustments	Atur film
+cameraRaw	Reset sliders	Atur ulang
+cameraRaw	Tone strength	Kekuatan rona
+cameraRaw	Color strength	Kekuatan warna
+cameraRaw	Fade	Pudar
+cameraRaw	Warmth	Kehangatan
+cameraRaw	Highlight softness	Kelembutan sorotan
+	Copy Layer Mask	Salin Masker Lapisan
+	The target layer already has a mask.	Lapisan tujuan sudah memiliki masker.
+	The target layer is locked.	Lapisan tujuan terkunci.
+cameraRaw	Film & Lens Glow	Pendar film dan lensa
+cameraRaw	Film halation	Halo merah film
+cameraRaw	Lens bloom	Pendar lensa
+cameraRaw	Horizontal streak	Garis cahaya horizontal
+cameraRaw	Glow radius (px)	Radius pendar (px)
+cameraRaw	Highlight threshold	Ambang sorotan
+cameraRaw	Add to Film Favorites	Tambahkan ke film favorit
+cameraRaw	Remove from Film Favorites	Hapus dari film favorit
+cameraRaw	Show favorite films only	Hanya tampilkan film favorit
+cameraRaw	Favorites	Favorit
+	Film Halation	Halo merah film
+	Lens Bloom	Pendar lensa
+	Lens Streak	Garis cahaya horizontal
+	Glow Radius	Radius pendar (px)
+	Glow Threshold	Ambang sorotan
+	Copy Smart Filter	Salin Filter Cerdas
+	Copy Smart Filters	Salin Semua Filter Cerdas
+	Choose another smart object.	Pilih objek cerdas lain.
